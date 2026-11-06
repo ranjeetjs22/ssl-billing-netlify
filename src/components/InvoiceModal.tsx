@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, Trash2, Save, UserPlus, Check, Loader2 } from 'lucide-react';
 import { apiRequest } from '../services/api.js';
-import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice } from '../types.js';
+import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice, ShipToLocation } from '../types.js';
 import { formatINR } from '../utils/format.js';
 import { lookupGSTIN, lookupPincode, isValidGSTINFormat } from '../utils/gstLookup.js';
 import { compute, r2, splitInclusive, VENDOR_GST_RATE } from '../utils/calc.js';
@@ -186,6 +186,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
   const [fetchingGstShipTo, setFetchingGstShipTo] = useState(false);
   const [fetchingPinShipTo, setFetchingPinShipTo] = useState(false);
   const [shipToLookupMsg, setShipToLookupMsg] = useState<string | null>(null);
+  // Delivery sites saved for the selected party
+  const [savedShipTos, setSavedShipTos] = useState<ShipToLocation[]>([]);
+  const [savingShipTo, setSavingShipTo] = useState(false);
 
   // Quick Customer Registration Sub-Modal
   const [showQuickAddCust, setShowQuickAddCust] = useState(false);
@@ -261,6 +264,56 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       }
     }
   }, [sameAsBuyer, shipToState, selectedCustomerId, customers]);
+
+  // Saved locations belong to one party, so they reload whenever the party changes
+  useEffect(() => {
+    setSavedShipTos([]);
+    if (!selectedCustomerId) return;
+    let alive = true;
+    apiRequest<{ items: ShipToLocation[] }>(`/customers/${selectedCustomerId}/ship-to`)
+      .then(r => { if (alive) setSavedShipTos(r.items || []); })
+      // The form still works by hand; saving a location reports the reason
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [selectedCustomerId]);
+
+  const shipToForm = {
+    name: shipToName, address: shipToAddress, city: shipToCity, state: shipToState,
+    pin: shipToPin, gstin: shipToGstin, phone: shipToPhone,
+  };
+  // The saved location these fields currently hold, if any. Editing a field drops the match.
+  const sameText = (a?: string, b?: string) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+  const matchedShipTo = savedShipTos.find(l =>
+    (Object.keys(shipToForm) as (keyof typeof shipToForm)[]).every(k => sameText(l[k], shipToForm[k])));
+
+  const pickSavedShipTo = (id: string) => {
+    const loc = savedShipTos.find(l => l.id === id);
+    if (!loc) return;
+    setShipToName(loc.name);
+    setShipToAddress(loc.address || '');
+    setShipToCity(loc.city || '');
+    setShipToState(loc.state || '');
+    setShipToPin(loc.pin || '');
+    setShipToGstin(loc.gstin || '');
+    setShipToPhone(loc.phone || '');
+    setShipToLookupMsg(null);
+  };
+
+  const saveShipTo = async () => {
+    setSavingShipTo(true);
+    setShipToLookupMsg(null);
+    try {
+      const row = await apiRequest<ShipToLocation>(`/customers/${selectedCustomerId}/ship-to`, {
+        method: 'POST',
+        body: JSON.stringify(shipToForm),
+      });
+      setSavedShipTos(prev => [...prev.filter(l => l.id !== row.id), row].sort((a, b) => a.name.localeCompare(b.name)));
+    } catch (err: any) {
+      setShipToLookupMsg(`✕ ${err.message || 'Could not save this location.'}`);
+    } finally {
+      setSavingShipTo(false);
+    }
+  };
 
   const applyCustomerDefaults = (cust: Customer) => {
     const effectiveState = cust.state || 'Gujarat';
@@ -921,11 +974,23 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                     </div>
                     <button type="button" onClick={() => toggleSameAsBuyer(false)}
                       className="mt-1.5 text-xs font-medium text-accent-ink hover:underline cursor-pointer">
-                      Ship to a different site or consignee
+                      Ship to a different site or consignee{savedShipTos.length > 0 ? ` (${savedShipTos.length} saved)` : ''}
                     </button>
                   </div>
                 ) : (
                   <div className="grid grid-cols-6 gap-x-3 gap-y-2.5">
+                    {savedShipTos.length > 0 && (
+                      <Field label="Saved locations" htmlFor={`${formId}-saved`} className="col-span-6">
+                        <Select id={`${formId}-saved`} value={matchedShipTo?.id || ''} onChange={(e) => pickSavedShipTo(e.target.value)}>
+                          <option value="" disabled>Choose a saved location…</option>
+                          {savedShipTos.map(l => (
+                            <option key={l.id} value={l.id}>
+                              {[l.name, [l.address, l.city, l.pin].filter(Boolean).join(', ')].filter(Boolean).join(' · ')}
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
                     {shipToLookupMsg && <LookupNote msg={shipToLookupMsg} className="col-span-6" />}
                     <Field label="Consignee GSTIN" htmlFor={`${formId}-sg`} className="col-span-6 sm:col-span-3"
                       action={<FetchLink busy={fetchingGstShipTo} disabled={shipToGstin.length !== 15}
@@ -962,6 +1027,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                         onChange={(e) => { setShipToState(e.target.value); setPlaceOfSupply(e.target.value); }}
                         placeholder="Gujarat" />
                     </Field>
+                    <div className="col-span-6 min-h-8 flex items-center">
+                      {matchedShipTo ? (
+                        <LookupNote msg={`Saved for ${curBuyer?.name || 'this party'}`} />
+                      ) : (
+                        <Button type="button" variant="secondary" size="sm" loading={savingShipTo}
+                          disabled={!selectedCustomerId || !shipToName.trim()} onClick={saveShipTo}>
+                          Save location for {curBuyer?.name || 'this party'}
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

@@ -129,6 +129,13 @@ It adds `customers.contact_person / whatsapp / shipping_address / credit_limit /
 `invoices.lr_items` (multiple LRs on one bill), `invoices.vehicle_no`, and refreshes the
 PostgREST schema cache.
 
+## Saved ship-to locations
+
+Each customer can keep saved consignees / delivery sites in `customer_ship_to`, managed on the
+customer's profile or saved from the invoice form. A bill copies the address into
+`invoices.ship_to`, so changing a saved location never changes an existing bill. Apply
+`supabase/migrations/20261106_customer_ship_to.sql` to enable this.
+
 ## Multi-LR billing
 
 One tax invoice can cover several LRs / bilties. Each line has its own LR number, date, route,

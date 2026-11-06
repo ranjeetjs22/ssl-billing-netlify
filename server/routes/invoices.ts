@@ -184,7 +184,8 @@ invoiceRouter.get('/invoices', requireModule('invoices'), async (req: Request, r
       const paid = paidMap[r.id] || 0;
       const t = calc.compute(r);
       const display_status = calc.displayStatus(r, paid, t);
-      const balance = calc.r2(Math.max(0, t.grand_total - paid));
+      // Cancelling voids what was due
+      const balance = display_status === 'cancelled' ? 0 : calc.r2(Math.max(0, t.grand_total - paid));
       return {
         ...r,
         totals: t,
@@ -250,8 +251,8 @@ invoiceRouter.get('/invoices/export', requireModule('invoices'), async (_req: Re
     for (const r of rows) {
       const t = calc.compute(r);
       const paid = paidMap[r.id] || 0;
-      const balance = calc.r2(Math.max(0, t.grand_total - paid));
       const status = calc.displayStatus(r, paid, t);
+      const balance = status === 'cancelled' ? 0 : calc.r2(Math.max(0, t.grand_total - paid));
       const buyer = r.buyer || {};
 
       const line = [
@@ -361,8 +362,8 @@ invoiceRouter.get('/invoices/:invoice_id', requireModule('invoices'), async (req
     }
     const paid = calc.r2(payments.reduce((acc: number, p: any) => acc + calc.num(p.amount), 0));
     const t = calc.compute(inv);
-    const balance = calc.r2(Math.max(0, t.grand_total - paid));
     const display_status = calc.displayStatus(inv, paid, t);
+    const balance = display_status === 'cancelled' ? 0 : calc.r2(Math.max(0, t.grand_total - paid));
 
     res.json({
       ...inv,

@@ -48,6 +48,19 @@ export interface BankAccount {
   created_at?: string;
 }
 
+/** A saved consignee / delivery site belonging to one customer. */
+export interface ShipToLocation {
+  id: string;
+  customer_id: string;
+  name: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  pin?: string;
+  gstin?: string;
+  phone?: string;
+}
+
 export interface Customer {
   id: string;
   name: string;

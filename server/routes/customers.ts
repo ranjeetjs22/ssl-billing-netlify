@@ -609,6 +609,99 @@ customerRouter.put('/customers/:customer_id', requireModule('customers'), async 
   }
 });
 
+// ---------------------------------------------------- saved ship-to locations
+const SHIP_TO_MIGRATION = 'supabase/migrations/20261106_customer_ship_to.sql';
+
+function shipToFields(body: any) {
+  const text = (v: any) => String(v ?? '').trim();
+  return {
+    name: text(body?.name),
+    address: text(body?.address),
+    city: text(body?.city),
+    state: text(body?.state),
+    pin: text(body?.pin),
+    gstin: text(body?.gstin).toUpperCase(),
+    phone: text(body?.phone),
+  };
+}
+
+/** The same site saved twice is one location: its other details just get refreshed. */
+const shipToKey = (l: { name?: string; address?: string; pin?: string }) =>
+  [l.name, l.address, l.pin].map(v => String(v ?? '').trim().toLowerCase()).join('|');
+
+function sendShipToError(res: Response, err: any) {
+  const code = err?.supabaseError?.code;
+  if (code === 'PGRST205' || code === '42P01') {
+    console.error(`[Database] customer_ship_to table is missing. Apply ${SHIP_TO_MIGRATION}.`);
+    return res.status(503).json({ detail: 'Saved locations are not set up yet: the database update for them has not been applied.' });
+  }
+  res.status(500).json({ detail: err.message });
+}
+
+customerRouter.get('/customers/:customer_id/ship-to', requireModule('customers'), async (req: Request, res: Response) => {
+  try {
+    const items = await db.select('customer_ship_to', { customer_id: `eq.${req.params.customer_id}`, order: 'name.asc' });
+    res.json({ items });
+  } catch (err: any) {
+    sendShipToError(res, err);
+  }
+});
+
+customerRouter.post('/customers/:customer_id/ship-to', requireModule('customers'), async (req: Request, res: Response) => {
+  try {
+    const custId = req.params.customer_id;
+    const fields = shipToFields(req.body);
+    if (!fields.name) return res.status(400).json({ detail: 'Enter the consignee or site name.' });
+    if (!(await db.selectOne('customers', { id: `eq.${custId}` }))) {
+      return res.status(404).json({ detail: 'This customer could not be found.' });
+    }
+
+    const user = (req as any).user;
+    const existing = await db.select('customer_ship_to', { customer_id: `eq.${custId}` });
+    const same = existing.find((l: any) => shipToKey(l) === shipToKey(fields));
+    if (same) {
+      const row = await db.update('customer_ship_to', { id: `eq.${same.id}` }, { ...fields, updated_at: new Date().toISOString() });
+      await logAudit(user.email, 'Ship-to location updated', custId, same, row);
+      return res.json(row);
+    }
+    const row = await db.insert('customer_ship_to', { ...fields, customer_id: custId });
+    await logAudit(user.email, 'Ship-to location added', custId, null, row);
+    res.status(201).json(row);
+  } catch (err: any) {
+    sendShipToError(res, err);
+  }
+});
+
+customerRouter.put('/customers/:customer_id/ship-to/:ship_to_id', requireModule('customers'), async (req: Request, res: Response) => {
+  try {
+    const { customer_id: custId, ship_to_id: id } = req.params;
+    const fields = shipToFields(req.body);
+    if (!fields.name) return res.status(400).json({ detail: 'Enter the consignee or site name.' });
+    const old = await db.selectOne('customer_ship_to', { id: `eq.${id}`, customer_id: `eq.${custId}` });
+    if (!old) return res.status(404).json({ detail: 'This location could not be found.' });
+
+    const row = await db.update('customer_ship_to', { id: `eq.${id}` }, { ...fields, updated_at: new Date().toISOString() });
+    await logAudit((req as any).user.email, 'Ship-to location updated', custId, old, row);
+    res.json(row);
+  } catch (err: any) {
+    sendShipToError(res, err);
+  }
+});
+
+customerRouter.delete('/customers/:customer_id/ship-to/:ship_to_id', requireModule('customers'), async (req: Request, res: Response) => {
+  try {
+    const { customer_id: custId, ship_to_id: id } = req.params;
+    const old = await db.selectOne('customer_ship_to', { id: `eq.${id}`, customer_id: `eq.${custId}` });
+    if (!old) return res.status(404).json({ detail: 'This location could not be found.' });
+
+    await db.remove('customer_ship_to', { id: `eq.${id}` });
+    await logAudit((req as any).user.email, 'Ship-to location deleted', custId, old, null);
+    res.json({ message: 'Location removed.' });
+  } catch (err: any) {
+    sendShipToError(res, err);
+  }
+});
+
 customerRouter.delete('/customers/:customer_id', requireModule('customers'), async (req: Request, res: Response) => {
   try {
     const custId = req.params.customer_id;

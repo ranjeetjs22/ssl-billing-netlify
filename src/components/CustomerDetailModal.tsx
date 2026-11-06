@@ -14,6 +14,7 @@ import { formatINR } from '../utils/format.js';
 import { printStatementPDF, printInvoicePDF } from '../utils/pdf.js';
 import { apiRequest } from '../services/api.js';
 import { DeleteInvoiceModal } from './DeleteInvoiceModal.js';
+import { ShipToLocations } from './ShipToLocations.js';
 import {
   Modal, Button, IconButton, Badge, StatusBadge, Segmented, MetricStrip, Metric, Input, Select, FormError,
   EmptyState, SkeletonRows, cx,
@@ -907,6 +908,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   {onEditCustomer && (
                     <Button size="sm" icon={<Pencil />} onClick={() => onEditCustomer(customer)}>Edit details</Button>
                   )}
+                  <ShipToLocations customerId={customer.id} />
                 </div>
               )}
             </>
