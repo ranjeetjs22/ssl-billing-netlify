@@ -15,6 +15,8 @@ import { printStatementPDF, printInvoicePDF } from '../utils/pdf.js';
 import { apiRequest } from '../services/api.js';
 import { DeleteInvoiceModal } from './DeleteInvoiceModal.js';
 import { ShipToLocations } from './ShipToLocations.js';
+import { RateChartPicker } from './SpecialCharts.js';
+import { useAuth } from '../context/AuthContext.js';
 import {
   Modal, Button, IconButton, Badge, StatusBadge, Segmented, MetricStrip, Metric, Input, Select, FormError,
   EmptyState, SkeletonRows, cx,
@@ -118,7 +120,8 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   const [periodLabel, setPeriodLabel] = useState<string>('All Time');
   const [activeTab, setActiveTab] = useState<'invoices' | 'ledger' | 'payments' | 'profile'>('invoices');
   const [invFilter, setInvFilter] = useState<'all' | 'unpaid' | 'overdue' | 'paid'>('all');
-  const [rateChart, setRateChart] = useState<{ exists: boolean; use_custom: boolean } | null>(null);
+  const { user } = useAuth();
+  const canEditRates = user?.role === 'admin' || Boolean(user?.modules?.includes('settings'));
   // Deleting a receipt entered by mistake. Held until confirmed - a payment deletion
   // moves money on the customer's account, so it is never one click.
   const [paymentToDelete, setPaymentToDelete] = useState<
@@ -211,16 +214,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   useEffect(() => {
     fetchCustomerStatement();
   }, [initialCustomer.id, periodFilterType]);
-
-  // Which rate chart this customer is billed on, for the profile tab
-  useEffect(() => {
-    apiRequest<{ customer_id: string; exists: boolean; use_custom: boolean }[]>('/rates/customer-cards')
-      .then(list => {
-        const row = (list || []).find(r => r.customer_id === initialCustomer.id);
-        setRateChart(row ? { exists: true, use_custom: row.use_custom } : { exists: false, use_custom: false });
-      })
-      .catch(() => setRateChart(null));
-  }, [initialCustomer.id]);
 
   const shownInvoices = invoices.filter(inv => {
     const st = inv.display_status || 'issued';
@@ -893,8 +886,6 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                     <KV label="Payment terms" value={customer.payment_terms} />
                     <KV label="Credit days" value={customer.credit_days != null ? `${customer.credit_days} days` : ''} />
                     <KV label="Credit limit" value={customer.credit_limit ? inr(customer.credit_limit) : 'Not set'} />
-                    <KV label="Rate chart" value={rateChart === null ? '' : !rateChart.exists ? 'Global chart'
-                      : rateChart.use_custom ? 'Personal chart' : 'Global chart (personal chart kept, not in use)'} />
                     <KV label="Bills (all time)" value={<span className="tabular-nums">{summary.invoice_count ?? invoices.length}</span>} />
                     <KV label="Total outstanding" value={<span className="tabular-nums font-medium">{inr(summary.total_overall_outstanding)}</span>} />
                     <KV label="Customer since" value={customer.created_at ? <span className="tabular-nums">{String(customer.created_at).slice(0, 10)}</span> : ''} />
@@ -908,6 +899,10 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                   {onEditCustomer && (
                     <Button size="sm" icon={<Pencil />} onClick={() => onEditCustomer(customer)}>Edit details</Button>
                   )}
+                  <div className="panel p-3 sm:p-4">
+                    <h3 className="text-sm font-medium text-ink mb-2">Rate chart</h3>
+                    <RateChartPicker customerId={customer.id} canEdit={canEditRates} />
+                  </div>
                   <ShipToLocations customerId={customer.id} />
                 </div>
               )}

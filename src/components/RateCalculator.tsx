@@ -5,8 +5,9 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
-import { buildQuote } from '../utils/rates.js';
-import type { Place, Box, Quote, SpecialRate, MatrixRow, OdaSlab, RateSettings } from '../utils/rates.js';
+import { buildQuote, buildChartQuote } from '../utils/rates.js';
+import type { Place, Box, Quote, SpecialRate, MatrixRow, OdaSlab, RateSettings, SlabChart } from '../utils/rates.js';
+import { SpecialCharts, RateChartPicker } from './SpecialCharts.js';
 import { useAuth } from '../context/AuthContext.js';
 import {
   Button, IconButton, Card, Field, Input, Select, Badge, EmptyState, ErrorState,
@@ -63,8 +64,10 @@ interface RateCard {
   settings: RateSettings;
   settings_rows?: SettingRow[];
   oda: OdaSlab[];
+  /** The customer's special chart, when that is what these numbers come from. */
+  chart?: SlabChart | null;
   /** Which card these numbers come from. */
-  source?: 'global' | 'customer';
+  source?: 'global' | 'customer' | 'chart';
   customer_id?: string | null;
   customer_card?: CustomerCardMeta;
 }
@@ -877,7 +880,7 @@ const ChargesEditor: React.FC<{
 };
 
 /* ================================================================ main */
-type Tab = 'calculator' | 'chart' | 'special' | 'charges';
+type Tab = 'calculator' | 'chart' | 'special' | 'charges' | 'library';
 
 interface CustomerLite { id: string; name: string; city?: string }
 
@@ -960,20 +963,6 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
     }
   };
 
-  const setUseCustom = async (use: boolean) => {
-    if (!customerId) return;
-    setCardBusy(true);
-    try {
-      await apiRequest(`/rates/customer/${customerId}`, { method: 'PUT', body: JSON.stringify({ use_custom: use }) });
-      await loadCard();
-      setToast(use ? 'This customer is now billed on their personal chart.' : 'This customer is now billed on the global chart.');
-    } catch (err: any) {
-      setToast(err.message || 'Could not change the chart.');
-    } finally {
-      setCardBusy(false);
-    }
-  };
-
   const deleteCustomCard = async () => {
     if (!customerId) return;
     setCardBusy(true);
@@ -1003,6 +992,9 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
     if (!card || !origin || !dest) return null;
     if (weight <= 0 && !boxes.some(b => b.count > 0 && b.length_cm > 0)) return null;
     try {
+      if (card.chart) {
+        return buildChartQuote({ origin, dest, dead_weight: weight, oda }, card.chart, card.settings);
+      }
       return buildQuote(
         {
           origin, dest,
@@ -1039,7 +1031,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
         method: 'POST',
         body: JSON.stringify({
           customer_id: customerId || undefined,
-          rate_mode: card?.source === 'customer' ? 'custom' : 'global',
+          rate_mode: card?.source === 'customer' ? 'custom' : card?.source === 'chart' ? 'chart' : 'global',
           origin, dest, dead_weight: weight, boxes: boxes.filter(b => b.count > 0),
           declared_value: declaredValue, appointment_delivery: appointment,
           oda, to_pay: toPay, cheque_payment: cheque, green_tax: greenTax, insurance,
@@ -1056,12 +1048,18 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
   if (loading) return <Spinner label="Loading rate card" />;
   if (loadError || !card || !writer) return <Card padded={false}><ErrorState message={loadError || undefined} onRetry={loadCard} /></Card>;
 
+  const onChart = Boolean(card.chart);
+  // A special chart has its own editor: the global and personal chart tabs don't apply to it
   const TABS: { key: Tab; label: string }[] = [
     { key: 'calculator', label: 'Calculator' },
-    { key: 'chart', label: 'Rate chart' },
-    { key: 'special', label: 'Special rates' },
-    { key: 'charges', label: 'Charges' },
+    ...(onChart ? [] : [
+      { key: 'chart' as Tab, label: 'Rate chart' },
+      { key: 'special' as Tab, label: 'Special rates' },
+      { key: 'charges' as Tab, label: 'Charges' },
+    ]),
+    { key: 'library', label: 'Special charts' },
   ];
+  const activeTab: Tab = TABS.some(t => t.key === tab) ? tab : 'calculator';
   const onCustomer = card.source === 'customer';
   // Remount the editors when the card changes so half-typed edits never leak across charts
   const editorKey = `${card.source}:${card.customer_id || 'global'}`;
@@ -1093,7 +1091,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
     <div className="space-y-3 sm:space-y-4">
       {toast && <Toast message={toast} onDismiss={() => setToast(null)} />}
 
-      <PillTabs<Tab> tabs={TABS} value={tab} onChange={setTab} />
+      <PillTabs<Tab> tabs={TABS} value={activeTab} onChange={setTab} />
 
       {/* -------------------------------------------- whose chart is this */}
       <Card>
@@ -1109,31 +1107,21 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
 
           <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2 text-sm">
             {!customerId ? (
-              <span className="text-xs text-ink-faint">Default prices for every customer without a personal chart.</span>
+              <span className="text-xs text-ink-faint">Default prices for every customer, unless you assign them another chart.</span>
             ) : !cardMeta?.exists ? (
               <>
-                <Badge tone="neutral">Uses global chart</Badge>
-                {canEditRates ? (
+                <RateChartPicker key={`${customerId}:none`} customerId={customerId} canEdit={canEditRates}
+                  onChanged={label => { loadCard(); setToast(`${selectedCustomer?.name || 'This customer'} is now billed on: ${label}.`); }} />
+                {canEditRates && (
                   <Button variant="secondary" size="sm" icon={<Plus />} onClick={copyFromGlobal} loading={cardBusy}>
                     Create personal chart
                   </Button>
-                ) : (
-                  <span className="text-ink-faint text-xs">No personal chart for this customer.</span>
                 )}
               </>
             ) : (
               <>
-                {canEditRates ? (
-                  <Segmented
-                    label="Chart used for this customer"
-                    size="sm"
-                    value={cardMeta.use_custom ? 'personal' : 'global'}
-                    onChange={v => { if (!cardBusy && (v === 'personal') !== cardMeta.use_custom) setUseCustom(v === 'personal'); }}
-                    options={[{ value: 'personal', label: 'Personal' }, { value: 'global', label: 'Global' }]}
-                  />
-                ) : (
-                  <Badge tone="neutral">{cardMeta.use_custom ? 'Billed on personal chart' : 'Billed on global chart'}</Badge>
-                )}
+                <RateChartPicker key={`${customerId}:personal`} customerId={customerId} canEdit={canEditRates}
+                  onChanged={label => { loadCard(); setToast(`${selectedCustomer?.name || 'This customer'} is now billed on: ${label}.`); }} />
                 {canEditRates && (
                   confirmDelete ? (
                     <span className="inline-flex flex-wrap items-center gap-2">
@@ -1157,7 +1145,12 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
             )}
           </div>
         </div>
-        {customerId && cardMeta?.exists && (
+        {onChart && (
+          <p className="mt-2 text-xs text-ink-faint">
+            {selectedCustomer?.name || 'This customer'} is billed on the {card.chart!.name} chart, shared with every customer on it. Edit it under Special charts.
+          </p>
+        )}
+        {customerId && cardMeta?.exists && !onChart && (
           <p className="mt-2 text-xs text-ink-faint">
             {onCustomer
               ? `Showing and editing ${selectedCustomer?.name || 'this customer'}'s personal chart. Changes to the global chart do not affect it.`
@@ -1167,17 +1160,20 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
         )}
       </Card>
 
-      {tab === 'chart' && (
+      {activeTab === 'library' && (
+        <SpecialCharts zones={card.zones} canEdit={canEditRates} onSaved={m => { setToast(m); loadCard(); }} />
+      )}
+      {activeTab === 'chart' && (
         <RateChart key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
       )}
-      {tab === 'special' && (
+      {activeTab === 'special' && (
         <SpecialRates key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
       )}
-      {tab === 'charges' && (
+      {activeTab === 'charges' && (
         <ChargesEditor key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
       )}
 
-      {tab === 'calculator' && (
+      {activeTab === 'calculator' && (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-3 sm:gap-4 items-start">
           {/* ----------------------------------------------------- inputs */}
           <Card padded={false} className="divide-y divide-line">
@@ -1200,7 +1196,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                 <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="text-ink-faint text-xs">Rate</span>
                   <span className="tabular-nums font-medium text-ink">₹{quote.rate.rate_per_kg}/kg</span>
-                  <Badge tone="neutral">{quote.rate.source === 'special' ? 'Special rate' : 'Zone base rate'}</Badge>
+                  <Badge tone="neutral">{onChart ? `${card.chart!.name} chart` : quote.rate.source === 'special' ? 'Special rate' : 'Zone base rate'}</Badge>
                   {onCustomer && <Badge tone="accent">Personal chart</Badge>}
                   <span className="text-ink-faint text-xs truncate min-w-0">{quote.rate.matched}</span>
                 </div>
@@ -1230,7 +1226,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                 </Field>
               </div>
 
-              <div className="mt-4">
+              {!onChart && <div className="mt-4">
                 <div className="flex items-center justify-between gap-3 mb-1.5">
                   <span className="text-xs font-medium text-ink-soft">Boxes and dimensions (cm)</span>
                   <Button type="button" variant="ghost" size="sm" icon={<Plus />}
@@ -1268,7 +1264,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                     </div>
                   ))}
                 </div>
-              </div>
+              </div>}
 
               {quote && (
                 <div className="mt-4 pt-3 border-t border-line">
@@ -1288,7 +1284,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                   </dl>
                   <p className="mt-2 text-xs text-ink-faint">
                     {quote.weight.basis === 'minimum'
-                      ? `Below the ${shown(card.settings.min_chg_wt?.value)} kg minimum - billed at the minimum.`
+                      ? `Below the ${shown(card.chart ? card.chart.min_weight : card.settings.min_chg_wt?.value)} kg minimum - billed at the minimum.`
                       : quote.weight.basis === 'volumetric'
                         ? `Volumetric is higher (L×W×H ÷ ${shown(card.settings.divisor?.value)}).`
                         : 'Billed on actual weight.'}
@@ -1297,8 +1293,21 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
               )}
             </section>
 
+            {/* A special chart has no surcharge but ODA */}
+            {onChart && (
+              <section className={sectionCls}>
+                <label className="flex items-start gap-2.5 min-h-[44px] cursor-pointer">
+                  <input type="checkbox" checked={oda} onChange={e => setOda(e.target.checked)} className="mt-0.5 w-4 h-4 shrink-0 cursor-pointer" />
+                  <span className="min-w-0 flex-1 sm:flex sm:items-baseline sm:justify-between sm:gap-3">
+                    <span className="block text-sm text-ink">Out of delivery area (ODA)</span>
+                    <span className="block text-xs text-ink-faint tabular-nums">Higher of ₹{shown(card.chart!.oda_per_kg)}/kg and ₹{shown(card.chart!.oda_min)} per LR</span>
+                  </span>
+                </label>
+              </section>
+            )}
+
             {/* ------------------------------------------ service preferences */}
-            <section>
+            {!onChart && <section>
               <button type="button" onClick={() => setShowPrefs(v => !v)}
                 aria-expanded={showPrefs}
                 className="w-full flex items-center justify-between gap-3 px-3 sm:px-4 py-3 text-left cursor-pointer hover:bg-surface-muted transition-colors rounded-b-card">
@@ -1341,7 +1350,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                   </fieldset>
                 </div>
               )}
-            </section>
+            </section>}
           </Card>
 
           {/* ----------------------------------------------------- result */}
@@ -1366,6 +1375,8 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                   <div className="text-xs text-ink-faint mt-0.5 tabular-nums">
                     ₹{formatINR(quote.per_kg_effective)}/kg effective · {formatINR(quote.weight.chargeable_weight)} kg chargeable
                   </div>
+                  {quote.rate.source === 'none' && <p className="mt-1.5 text-xs text-warning-ink">{quote.rate.note}</p>}
+                  {quote.note && <p className="mt-1.5 text-xs text-warning-ink">{quote.note}</p>}
                 </div>
 
                 <div className="px-3 sm:px-4 py-2">
@@ -1420,7 +1431,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                       </Button>
                     )}
                   </div>
-                  <p className="mt-2.5 text-xs text-ink-faint">
+                  <p className={cx('mt-2.5 text-xs text-ink-faint', onChart && 'hidden')}>
                     Door-to-door surface freight. Demurrage after {shown(card.settings.demurrage_free_days?.value)} free days,
                     re-attempts free up to {shown(card.settings.re_attempt_free?.value)}.
                   </p>

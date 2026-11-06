@@ -183,7 +183,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                     <li key={i} className="py-2">
                       <div className="flex items-baseline justify-between gap-3">
                         <span className="font-mono text-[13px] text-ink truncate">{l.lr_no || '-'}</span>
-                        <span className="tabular-nums font-medium text-ink shrink-0">₹{formatINR(l.amount)}</span>
+                        <span className="tabular-nums font-medium text-ink shrink-0">₹{formatINR(l.amount)}{l.min_applied ? ' (min)' : ''}</span>
                       </div>
                       <div className="flex items-baseline justify-between gap-3 text-xs text-ink-faint">
                         <span className="truncate">{[l.origin, l.destination].filter(Boolean).join(' → ') || '-'}{l.lr_date ? ` · ${l.lr_date}` : ''}</span>
@@ -220,7 +220,10 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                           <td className="py-1.5 px-3 text-right tabular-nums text-ink-soft">{l.actual_weight ? formatINR(l.actual_weight) : '-'}</td>
                           <td className="py-1.5 px-3 text-right tabular-nums text-ink-soft">{l.weight ? formatINR(l.weight) : '-'}</td>
                           <td className="py-1.5 px-3 text-right tabular-nums text-ink-soft">{l.rate_kg ? formatINR(l.rate_kg) : '-'}</td>
-                          <td className="py-1.5 px-3 text-right tabular-nums font-medium text-ink">₹{formatINR(l.amount)}</td>
+                          <td className="py-1.5 px-3 text-right tabular-nums font-medium text-ink">
+                            ₹{formatINR(l.amount)}
+                            {l.min_applied && <span className="block text-[11px] font-normal text-ink-faint">Minimum charge</span>}
+                          </td>
                         </tr>
                       ))}
                     </tbody>

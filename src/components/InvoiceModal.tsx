@@ -5,8 +5,8 @@ import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice, ShipToLocation 
 import { formatINR } from '../utils/format.js';
 import { lookupGSTIN, lookupPincode, isValidGSTINFormat } from '../utils/gstLookup.js';
 import { compute, r2, splitInclusive, VENDOR_GST_RATE } from '../utils/calc.js';
-import { resolveRate, placeFromName } from '../utils/rates.js';
-import type { SpecialRate, MatrixRow, PlaceLookup } from '../utils/rates.js';
+import { resolveRate, placeFromName, priceOnChart, chartOda, num } from '../utils/rates.js';
+import type { SpecialRate, MatrixRow, PlaceLookup, SlabChart } from '../utils/rates.js';
 import {
   Modal, Button, IconButton, Badge, Field, Input, Select, Textarea, Segmented, FormError, cx,
 } from './ui.js';
@@ -15,9 +15,15 @@ import {
 interface InvoiceRateCard extends PlaceLookup {
   matrix: MatrixRow[];
   specials: SpecialRate[];
-  source: 'global' | 'customer';
+  source: 'global' | 'customer' | 'chart';
+  /** The special chart in use, when source is 'chart'. */
+  chart?: SlabChart | null;
+  assigned_chart?: { id: string; name: string } | null;
   customer_card?: { exists: boolean; use_custom: boolean };
 }
+
+/** The extra-charge row that carries a bill's ODA; its amount comes from the LR lines. */
+const ODA_CHARGE_LABEL = 'ODA Charges';
 
 interface InvoiceModalProps {
   invoiceToEdit?: Invoice | null;
@@ -51,6 +57,13 @@ interface LrLine {
   itc: boolean;
   /** true while Rate / Kg follows the rate chart; typing a rate turns it off. Never saved. */
   rate_auto: boolean;
+  /** true when the freight is a special chart's minimum charge, not weight × rate. */
+  min_applied: boolean;
+  /** Out of delivery area, on a special chart. */
+  oda: boolean;
+  oda_amount: number;
+  /** true while ODA follows the chart; false on a saved line until it is changed. Never saved. */
+  oda_auto: boolean;
 }
 
 let lrKeySeq = 0;
@@ -70,6 +83,10 @@ const newLrLine = (partial: Partial<LrLine> = {}): LrLine => ({
   vendor: '',
   itc: true,
   rate_auto: true,
+  min_applied: false,
+  oda: false,
+  oda_amount: 0,
+  oda_auto: true,
   ...partial,
 });
 
@@ -95,6 +112,10 @@ function buildInitialLrLines(inv?: Invoice | null): LrLine[] {
       itc: l.itc !== false,
       // A saved bill keeps the rates it was billed at
       rate_auto: false,
+      min_applied: l.min_applied === true,
+      oda: l.oda === true,
+      oda_amount: Number(l.oda_amount) || 0,
+      oda_auto: false,
     }));
   }
   if (inv && inv.id) {
@@ -109,6 +130,7 @@ function buildInitialLrLines(inv?: Invoice | null): LrLine[] {
       rate_kg: Number(inv.rate_kg) || 0,
       amount: Number(inv.freight) || 0,
       rate_auto: false,
+      oda_auto: false,
     })];
   }
   return [newLrLine()];
@@ -157,10 +179,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
   const [lrLines, setLrLines] = useState<LrLine[]>(() => buildInitialLrLines(invoiceToEdit));
   const freight = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.amount) || 0), 0)), [lrLines]);
   const totalWeight = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.weight) || 0), 0)), [lrLines]);
+  const odaTotal = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.oda_amount) || 0), 0)), [lrLines]);
   const totalActualWeight = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.actual_weight) || 0), 0)), [lrLines]);
   const [extraCharges, setExtraCharges] = useState<ChargeItem[]>(
     invoiceToEdit?.extra_charges && invoiceToEdit.extra_charges.length > 0
-      ? invoiceToEdit.extra_charges
+      // The ODA row is rebuilt from the LR lines (see odaTotal)
+      ? invoiceToEdit.extra_charges.filter(c => !(c.label === ODA_CHARGE_LABEL && invoiceToEdit.lr_items?.some(l => l?.oda)))
       : [{ label: 'Loading / Unloading', amount: 0 }]
   );
   const [discountType, setDiscountType] = useState<'percent' | 'fixed'>(invoiceToEdit?.discount_type || 'percent');
@@ -355,13 +379,19 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       if (l.key !== key) return l;
       const next = { ...l, ...patch };
       // Typing a rate or an amount by hand stops the chart from overwriting it
-      if (('rate_kg' in patch || 'amount' in patch) && !('rate_auto' in patch)) next.rate_auto = false;
+      if (('rate_kg' in patch || 'amount' in patch) && !('rate_auto' in patch)) {
+        next.rate_auto = false;
+        next.min_applied = false;
+      }
+      // Changing the weight or the tick re-prices ODA, even on a saved line
+      if ('oda' in patch || 'weight' in patch || 'actual_weight' in patch) next.oda_auto = true;
       // Chargeable weight copies actual weight until someone types a different one
       const weightFollowed = 'actual_weight' in patch && next.weight_auto;
       if (weightFollowed) next.weight = next.actual_weight;
       // Chargeable weight × Rate drives the line freight whenever both are known; a direct amount is also allowed
       if (('weight' in patch || 'rate_kg' in patch || weightFollowed) && next.weight > 0 && next.rate_kg > 0) {
         next.amount = Math.round(next.weight * next.rate_kg * 100) / 100;
+        next.min_applied = false;
       }
       return next;
     }));
@@ -436,7 +466,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
   // ---- Rate / Kg from the rate chart (the customer's personal one when they have it) ----
   // 'auto' = whatever the customer is set to; the user can flip to the other chart per bill.
-  const [rateMode, setRateMode] = useState<'auto' | 'custom' | 'global'>('auto');
+  const [rateMode, setRateMode] = useState<'auto' | 'chart' | 'custom' | 'global'>('auto');
   const [rateCard, setRateCard] = useState<InvoiceRateCard | null>(null);
   useEffect(() => { setRateMode('auto'); }, [selectedCustomerId]);
   useEffect(() => {
@@ -451,7 +481,16 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
   /** Suggested rate per LR line, keyed by line. */
   const rateSuggestions = useMemo(() => {
-    const out: Record<string, { rate: number; label: string } | null> = {};
+    const out: Record<string, {
+      rate: number;
+      label: string;
+      /** Set on a special chart, where freight is not simply weight × rate. */
+      amount?: number;
+      min_applied?: boolean;
+      /** The chart has no price here: the rate is left for the user to type. */
+      blocked?: boolean;
+      title?: string;
+    } | null> = {};
     if (!rateCard) return out;
     const buyer = customers.find(c => c.id === selectedCustomerId);
     const consigneeCity = (sameAsBuyer ? buyer?.city : shipToCity) || '';
@@ -462,6 +501,17 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       const destFallback = l.destination.trim().toLowerCase() === consigneeCity.trim().toLowerCase() ? consigneeState : undefined;
       const dest = placeFromName(l.destination, rateCard, destFallback);
       if (!origin || !dest) { out[l.key] = null; continue; }
+      if (rateCard.chart) {
+        const p = priceOnChart(rateCard.chart, origin.zone, dest.zone, l.weight);
+        out[l.key] = p.available ? {
+          rate: p.rate_per_kg,
+          amount: p.freight,
+          min_applied: p.min_applied,
+          label: `${rateCard.chart.name} · ${origin.zone}→${dest.zone}${p.min_applied ? ` · min ₹${formatINR(p.min_charge)}` : ''}`,
+          title: `${p.slab_label}${p.cheaper_at ? `. ${p.cheaper_at.weight} kg would cost less: ₹${formatINR(p.cheaper_at.freight)}` : ''}`,
+        } : { rate: 0, amount: 0, blocked: true, label: p.reason || 'No rate on this chart' };
+        continue;
+      }
       const r = resolveRate(origin, dest, rateCard.specials, rateCard.matrix);
       out[l.key] = r.rate_per_kg > 0
         ? { rate: r.rate_per_kg, label: `${rateCard.source === 'customer' ? 'Personal' : 'Global'} · ${r.source === 'special' ? 'special' : `${origin.zone}→${dest.zone}`}` }
@@ -472,13 +522,43 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
   // Apply suggestions to lines still following the chart
   useEffect(() => {
-    if (!lrLines.some(l => l.rate_auto && rateSuggestions[l.key] && rateSuggestions[l.key]!.rate !== l.rate_kg)) return;
-    setLrLines(prev => prev.map(l => {
-      const sug = rateSuggestions[l.key];
-      if (!l.rate_auto || !sug || sug.rate === l.rate_kg) return l;
-      return { ...l, rate_kg: sug.rate, amount: l.weight > 0 ? Math.round(l.weight * sug.rate * 100) / 100 : l.amount };
-    }));
+    const chart = rateCard?.chart || null;
+    setLrLines(prev => {
+      let changed = false;
+      const next = prev.map(l => {
+        let n = l;
+        const apply = (patch: Partial<LrLine>) => {
+          if ((Object.keys(patch) as (keyof LrLine)[]).some(k => n[k] !== patch[k])) {
+            n = { ...n, ...patch };
+            changed = true;
+          }
+        };
+        // Chargeable weight follows actual weight, but never below the chart's minimum.
+        // An emptied box (weight 0) stays empty until actual weight changes.
+        if (l.weight_auto && l.actual_weight > 0 && l.weight > 0) {
+          apply({ weight: Math.max(l.actual_weight, num(chart?.min_weight)) });
+        }
+        const sug = rateSuggestions[l.key];
+        if (l.rate_auto && sug) {
+          apply({
+            rate_kg: sug.rate,
+            amount: sug.amount !== undefined ? sug.amount
+              : n.weight > 0 ? Math.round(n.weight * sug.rate * 100) / 100 : n.amount,
+            min_applied: Boolean(sug.min_applied),
+          });
+        }
+        if (l.oda_auto) apply({ oda_amount: l.oda && chart ? chartOda(chart, n.weight) : 0 });
+        return n;
+      });
+      return changed ? next : prev;
+    });
   }, [rateSuggestions]);
+
+  // The charges printed on the bill: what was typed, plus ODA from the LR lines
+  const billCharges = useMemo<ChargeItem[]>(() => [
+    ...extraCharges.filter(c => c.amount > 0),
+    ...(odaTotal > 0 ? [{ label: ODA_CHARGE_LABEL, amount: odaTotal }] : []),
+  ], [extraCharges, odaTotal]);
 
   // Live calculations - same pure engine the server uses to persist totals (no network round-trip,
   // so rapidly typed values can never be overwritten by a slower, stale response).
@@ -486,13 +566,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
     doc_type: docType,
     freight,
     lr_items: lrLines,
-    extra_charges: extraCharges.filter(c => c.amount > 0),
+    extra_charges: billCharges,
     other_costs: otherCosts.filter(c => (c.amount_incl_gst || 0) > 0),
     discount_type: discountType,
     discount_value: discountValue,
     gst_type: gstType,
     gst_rate: gstRate,
-  }) as unknown as InvoiceTotals, [docType, freight, lrLines, extraCharges, otherCosts, discountType, discountValue, gstType, gstRate]);
+  }) as unknown as InvoiceTotals, [docType, freight, lrLines, billCharges, otherCosts, discountType, discountValue, gstType, gstRate]);
 
   const updateOtherCost = (index: number, field: keyof CostItem, value: any) => {
     setOtherCosts(prev => prev.map((c, i) => i === index
@@ -740,7 +820,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
     setError(null);
 
     try {
-      const cleanLines = lrLines.map(({ key: _key, rate_auto: _auto, weight_auto: _weightAuto, ...rest }) => ({
+      const cleanLines = lrLines.map(({ key: _key, rate_auto: _auto, weight_auto: _weightAuto, oda_auto: _odaAuto, ...rest }) => ({
         ...rest,
         lr_no: rest.lr_no.trim(),
         origin: rest.origin.trim(),
@@ -774,7 +854,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
         sac,
         place_of_supply: placeOfSupply,
         freight,
-        extra_charges: extraCharges.filter(c => c.amount > 0),
+        extra_charges: billCharges,
         discount_type: discountType,
         discount_value: discountValue,
         gst_type: gstType,
@@ -1056,19 +1136,20 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
             {rateCard && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 mb-3">
                 <span className="text-xs font-medium text-ink-soft">Rate / kg from</span>
-                {rateCard.customer_card?.exists ? (
+                {rateCard.customer_card?.exists || rateCard.assigned_chart ? (
                   <Segmented
                     size="sm"
                     label="Rate chart for this bill"
                     options={[
-                      { value: 'custom', label: 'Personal chart' },
+                      ...(rateCard.assigned_chart ? [{ value: 'chart', label: rateCard.assigned_chart.name }] : []),
+                      ...(rateCard.customer_card?.exists ? [{ value: 'custom', label: 'Personal chart' }] : []),
                       { value: 'global', label: 'Global chart' },
-                    ] as const}
-                    value={rateCard.source === 'customer' ? 'custom' : 'global'}
+                    ] as { value: 'chart' | 'custom' | 'global'; label: string }[]}
+                    value={rateCard.source === 'chart' ? 'chart' : rateCard.source === 'customer' ? 'custom' : 'global'}
                     onChange={(v) => {
                       setRateMode(v);
                       // Switching charts re-prices every line, including ones typed by hand
-                      setLrLines(prev => prev.map(l => ({ ...l, rate_auto: true })));
+                      setLrLines(prev => prev.map(l => ({ ...l, rate_auto: true, oda_auto: true })));
                     }}
                   />
                 ) : (
@@ -1079,7 +1160,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
             )}
 
             <div className="border border-line rounded-card overflow-x-auto overscroll-x-contain">
-              <table className="w-full min-w-[1060px] table-fixed text-sm">
+              <table className="w-full min-w-[1084px] table-fixed text-sm">
                 <colgroup>
                   <col className="w-7" />
                   <col className="w-[100px]" />
@@ -1088,8 +1169,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                   <col className="w-[84px]" />
                   <col className="w-[64px]" />
                   <col className="w-[88px]" />
-                  <col className="w-[72px]" />
-                  <col className="w-[88px]" />
+                  <col className="w-[80px]" />
+                  <col className="w-[104px]" />
                   <col className="w-[88px]" />
                   <col className="w-[96px]" />
                   <col className="w-9" />
@@ -1167,8 +1248,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                           {sug && (
                             // Right-aligned and allowed to run left under the weight cell
                             <div className="flex justify-end mt-0.5">
-                              {line.rate_auto || line.rate_kg === sug.rate ? (
-                                <span className="text-[11px] text-ink-faint whitespace-nowrap">{sug.label}</span>
+                              {sug.blocked ? (
+                                line.rate_auto && <span className="text-[11px] text-warning-ink whitespace-nowrap">{sug.label}. Type a rate.</span>
+                              ) : line.rate_auto || line.rate_kg === sug.rate ? (
+                                <span className="text-[11px] text-ink-faint whitespace-nowrap" title={sug.title}>{sug.label}</span>
                               ) : (
                                 <button type="button"
                                   onClick={() => updateLrLine(line.key, { rate_kg: sug.rate, rate_auto: true })}
@@ -1185,6 +1268,15 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                             onChange={(e) => updateLrLine(line.key, { amount: parseFloat(e.target.value) || 0 })}
                             className={cx(lrInputCls, 'text-right font-medium')} placeholder="0.00"
                             aria-label={`Freight amount, line ${idx + 1}`} />
+                          {(rateCard?.chart || line.oda) && (
+                            <label className="flex items-center justify-end gap-1 mt-1 text-[11px] text-ink-soft cursor-pointer whitespace-nowrap"
+                              title="Out of delivery area. Added to the bill as ODA Charges.">
+                              <input type="checkbox" checked={line.oda}
+                                onChange={(e) => updateLrLine(line.key, { oda: e.target.checked })}
+                                className="w-3.5 h-3.5 cursor-pointer" aria-label={`Out of delivery area, line ${idx + 1}`} />
+                              ODA{line.oda_amount > 0 ? ` ₹${formatINR(line.oda_amount)}` : ''}
+                            </label>
+                          )}
                         </td>
                         <td className="px-1 border-l border-line">
                           <input type="number" min="0" step="any" value={line.cost_incl_gst ?? ''}
@@ -1263,7 +1355,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                 }
               >
                 <div className="space-y-2">
-                  {extraCharges.length === 0 && <p className="text-xs text-ink-faint">No additional charges.</p>}
+                  {extraCharges.length === 0 && odaTotal <= 0 && <p className="text-xs text-ink-faint">No additional charges.</p>}
+                  {odaTotal > 0 && (
+                    <div className="flex items-center justify-between gap-2 h-9 px-3 rounded-control bg-surface-muted text-sm">
+                      <span className="text-ink-soft">{ODA_CHARGE_LABEL} <span className="text-xs text-ink-faint">from LR lines</span></span>
+                      <span className="tabular-nums text-ink">₹{formatINR(odaTotal)}</span>
+                    </div>
+                  )}
                   {extraCharges.map((item, idx) => (
                     <div key={idx} className="flex items-center gap-2">
                       <Input type="text" value={item.label}

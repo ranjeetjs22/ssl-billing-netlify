@@ -225,7 +225,7 @@ export async function printInvoicePDF(inv: Invoice, company: CompanySettings, ba
       l.actual_weight ? formatINR(l.actual_weight) : '-',
       l.weight ? formatINR(l.weight) : '-',
       l.rate_kg ? formatINR(l.rate_kg) : '-',
-      formatINR(l.amount),
+      `${formatINR(l.amount)}${l.min_applied ? ' (min)' : ''}`,
     ]);
     lrRows.push([
       { content: `Total (${lrItems.length} LRs)`, colSpan: 4, styles: { fontStyle: 'bold', halign: 'right', fillColor: [248, 250, 252] } },
@@ -263,7 +263,7 @@ export async function printInvoicePDF(inv: Invoice, company: CompanySettings, ba
       '1',
       multiLr
         ? `Freight Charges - ${lrItems.length} LRs (as per Consignment Details above)`
-        : 'Freight Charges (Logistics / Transportation)',
+        : `Freight Charges (Logistics / Transportation)${lrItems[0]?.min_applied ? ' - minimum charge per LR' : ''}`,
       internal ? '' : inv.sac || '996511',
       formatINR(inv.totals?.freight || inv.freight || 0),
     ],

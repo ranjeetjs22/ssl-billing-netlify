@@ -41,6 +41,202 @@ async function loadRateCard() {
 export function invalidateRateCache() { cache = null; }
 
 // =====================================================================
+// Special rate charts
+// ---------------------------------------------------------------------
+// Named charts shared by many customers (customers.rate_chart_id). A customer
+// is on one of: a special chart, else their personal chart if switched on, else
+// global. Nobody is on a special chart until an admin assigns one.
+// =====================================================================
+const RATE_CHARTS = 'rate_charts';
+const isMissingTable = (err: any) => /rate_charts|PGRST205|does not exist|schema cache/i.test(String(err?.message));
+const CHARTS_MIGRATION_MSG = 'Special rate charts need the database update supabase/migrations/20261107_rate_charts.sql to be run first.';
+
+async function getChart(id: string): Promise<engine.SlabChart | null> {
+  try {
+    return await db.selectOne(RATE_CHARTS, { id: `eq.${id}` });
+  } catch (err: any) {
+    if (isMissingTable(err)) return null;
+    throw err;
+  }
+}
+
+async function listCharts(): Promise<any[]> {
+  try {
+    return await db.select(RATE_CHARTS, { order: 'name.asc' });
+  } catch (err: any) {
+    if (isMissingTable(err)) return [];
+    throw err;
+  }
+}
+
+/** Check and tidy a chart sent by the editor. Returns the fields, or the problem to show. */
+function cleanChart(body: any): { error: string } | { fields: Record<string, any> } {
+  const name = String(body?.name || '').trim();
+  if (!name) return { error: 'Give the chart a name.' };
+  if (name.length > 80) return { error: 'The chart name is too long.' };
+
+  const min_weight = engine.num(body?.min_weight);
+  const oda_per_kg = engine.num(body?.oda_per_kg);
+  const oda_min = engine.num(body?.oda_min);
+  if (min_weight < 0 || oda_per_kg < 0 || oda_min < 0) return { error: 'Weights and ODA amounts cannot be negative.' };
+
+  if (!Array.isArray(body?.slabs) || body.slabs.length === 0) return { error: 'A chart needs at least one weight slab.' };
+  const keepPositive = (m: any) => {
+    const out: Record<string, number> = {};
+    for (const [zone, v] of Object.entries(m || {})) {
+      const n = engine.num(v);
+      if (n > 0) out[zone] = n;
+    }
+    return out;
+  };
+  const slabs = body.slabs
+    .map((s: any) => ({ from_kg: engine.num(s?.from_kg), rates: keepPositive(s?.rates), min_charges: keepPositive(s?.min_charges) }))
+    .sort((a: any, b: any) => a.from_kg - b.from_kg);
+  for (let i = 1; i < slabs.length; i++) {
+    if (slabs[i].from_kg === slabs[i - 1].from_kg) return { error: `Two weight slabs start at ${slabs[i].from_kg} kg. Keep one.` };
+  }
+  if (!slabs.some((s: any) => Object.keys(s.rates).length > 0)) return { error: 'Enter at least one rate.' };
+
+  const origin_zones = Array.isArray(body?.origin_zones) ? body.origin_zones.map(String) : [];
+  return { fields: { name, origin_zones, min_weight, slabs, oda_per_kg, oda_min, notes: String(body?.notes || '').trim() } };
+}
+
+async function auditChart(req: Request, action: string, entityId: string, newValue: any) {
+  const user = (req as any).user;
+  if (!user?.email) return;
+  await db.insert('audit_logs', {
+    user_email: user.email, action, entity: RATE_CHARTS, entity_id: entityId,
+    new_value: newValue, created_at: new Date().toISOString(),
+  });
+}
+
+/** Every special chart, with the customers on it. */
+rateRouter.get('/rates/charts', requireRates, async (_req: Request, res: Response) => {
+  try {
+    const [charts, customers] = await Promise.all([listCharts(), db.select('customers', {})]);
+    res.json({
+      items: charts.map((c: any) => ({
+        ...c,
+        customers: customers.filter((x: any) => x.rate_chart_id === c.id).map((x: any) => ({ id: x.id, name: x.name })),
+      })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message });
+  }
+});
+
+rateRouter.post('/rates/charts', requireModule('settings'), async (req: Request, res: Response) => {
+  try {
+    const clean = cleanChart(req.body);
+    if ('error' in clean) return res.status(400).json({ detail: clean.error });
+    const charts = await listCharts();
+    if (charts.some((c: any) => c.name.toLowerCase() === clean.fields.name.toLowerCase())) {
+      return res.status(409).json({ detail: `There is already a chart called ${clean.fields.name}.` });
+    }
+    const row = await db.insert(RATE_CHARTS, clean.fields);
+    await auditChart(req, 'Special rate chart created', row.id, { name: row.name });
+    res.status(201).json(row);
+  } catch (err: any) {
+    res.status(isMissingTable(err) ? 503 : 500).json({ detail: isMissingTable(err) ? CHARTS_MIGRATION_MSG : err.message });
+  }
+});
+
+rateRouter.put('/rates/charts/:id', requireModule('settings'), async (req: Request, res: Response) => {
+  try {
+    const clean = cleanChart(req.body);
+    if ('error' in clean) return res.status(400).json({ detail: clean.error });
+    const charts = await listCharts();
+    if (!charts.some((c: any) => c.id === req.params.id)) return res.status(404).json({ detail: 'This chart could not be found.' });
+    if (charts.some((c: any) => c.id !== req.params.id && c.name.toLowerCase() === clean.fields.name.toLowerCase())) {
+      return res.status(409).json({ detail: `There is already a chart called ${clean.fields.name}.` });
+    }
+    const row = await db.update(RATE_CHARTS, { id: `eq.${req.params.id}` }, { ...clean.fields, updated_at: new Date().toISOString() });
+    await auditChart(req, 'Special rate chart edited', row.id, { name: row.name });
+    res.json(row);
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message });
+  }
+});
+
+rateRouter.delete('/rates/charts/:id', requireModule('settings'), async (req: Request, res: Response) => {
+  try {
+    const chart = await getChart(req.params.id);
+    if (!chart) return res.status(404).json({ detail: 'This chart could not be found.' });
+    const customers = await db.select('customers', {});
+    const onIt = customers.filter((c: any) => c.rate_chart_id === req.params.id);
+    if (onIt.length > 0) {
+      return res.status(409).json({ detail: `${onIt.length} customer(s) are on this chart. Move them to another chart first.` });
+    }
+    await db.remove(RATE_CHARTS, { id: `eq.${req.params.id}` });
+    await auditChart(req, 'Special rate chart deleted', req.params.id, { name: chart.name });
+    res.json({ message: `${chart.name} chart deleted.` });
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message });
+  }
+});
+
+/** Which chart a customer is billed on, and the choices. */
+rateRouter.get('/rates/customer/:customer_id/chart', requireRates, async (req: Request, res: Response) => {
+  try {
+    const customerId = req.params.customer_id;
+    const [cust, row, charts] = await Promise.all([
+      db.selectOne('customers', { id: `eq.${customerId}` }),
+      getCustomerCard(customerId),
+      listCharts(),
+    ]);
+    if (!cust) return res.status(404).json({ detail: 'This customer could not be found.' });
+    const assigned = charts.find((c: any) => c.id === cust.rate_chart_id);
+    res.json({
+      current: assigned ? assigned.id : row && row.use_custom !== false ? 'personal' : 'global',
+      personal_exists: Boolean(row),
+      charts: charts.map((c: any) => ({ id: c.id, name: c.name })),
+    });
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message });
+  }
+});
+
+/** Assign a customer's chart: chart = 'global', 'personal' or a special chart's id. */
+rateRouter.put('/rates/customer/:customer_id/chart', requireModule('settings'), async (req: Request, res: Response) => {
+  try {
+    const customerId = req.params.customer_id;
+    const choice = String(req.body?.chart || '');
+    const cust = await db.selectOne('customers', { id: `eq.${customerId}` });
+    if (!cust) return res.status(404).json({ detail: 'This customer could not be found.' });
+
+    const row = await getCustomerCard(customerId);
+    let chartId: string | null = null;
+    let label = 'Global chart';
+    if (choice === 'personal') {
+      if (!row) return res.status(400).json({ detail: 'This customer has no personal rate chart yet. Create one first.' });
+      label = 'Personal chart';
+    } else if (choice !== 'global') {
+      const chart = await getChart(choice);
+      if (!chart) return res.status(404).json({ detail: 'That rate chart could not be found.' });
+      chartId = choice;
+      label = chart.name;
+    }
+
+    const { dropped } = await db.updateEx('customers', { id: `eq.${customerId}` }, { rate_chart_id: chartId, updated_at: new Date().toISOString() });
+    if (dropped.includes('rate_chart_id')) return res.status(503).json({ detail: CHARTS_MIGRATION_MSG });
+    if (row && !chartId) {
+      await db.update(CUSTOMER_CARDS, { id: `eq.${customerId}` }, { use_custom: choice === 'personal', updated_at: new Date().toISOString() });
+    }
+
+    const user = (req as any).user;
+    if (user?.email) {
+      await db.insert('audit_logs', {
+        user_email: user.email, action: 'Customer rate chart assigned', entity: 'customers', entity_id: customerId,
+        new_value: { customer: cust.name, chart: label }, created_at: new Date().toISOString(),
+      });
+    }
+    res.json({ current: chartId || choice, label });
+  } catch (err: any) {
+    res.status(500).json({ detail: err.message });
+  }
+});
+
+// =====================================================================
 // Per-customer rate charts
 // ---------------------------------------------------------------------
 // A customer can carry a FULL, independent copy of the global card (matrix,
@@ -86,13 +282,17 @@ function cardMeta(row: any) {
 }
 
 /**
- * The card a quote should use. mode: 'auto' (personal chart when the customer has
- * one switched on, else global), 'custom' (personal chart if it exists) or 'global'.
+ * The card a quote should use. mode: 'auto' (the customer's assigned special chart,
+ * else their personal chart when switched on, else global), 'chart' (their special
+ * chart), 'custom' (personal chart if it exists) or 'global'.
  */
 async function effectiveCard(customerId?: string, mode: string = 'auto') {
   const d = await loadRateCard();
   const row = customerId ? await getCustomerCard(customerId) : null;
-  const wantCustom = row && mode !== 'global' && (mode === 'custom' || row.use_custom !== false);
+  const cust = customerId ? await db.selectOne('customers', { id: `eq.${customerId}` }) : null;
+  const assigned = cust?.rate_chart_id ? await getChart(cust.rate_chart_id) : null;
+  const chart = assigned && (mode === 'auto' || mode === 'chart') ? assigned : null;
+  const wantCustom = !chart && row && mode !== 'global' && mode !== 'chart' && (mode === 'custom' || row.use_custom !== false);
   const settings: engine.RateSettings = wantCustom
     // Keys added to the global card after the snapshot fall back to the global value
     ? { ...d.settings, ...(row.settings || {}) }
@@ -100,7 +300,9 @@ async function effectiveCard(customerId?: string, mode: string = 'auto') {
   return {
     d,
     row,
-    source: (wantCustom ? 'customer' : 'global') as 'customer' | 'global',
+    chart,
+    assigned,
+    source: (chart ? 'chart' : wantCustom ? 'customer' : 'global') as 'chart' | 'customer' | 'global',
     matrix: wantCustom ? (row.matrix || []) : d.matrix,
     specials: wantCustom ? (row.specials || []) : d.specials,
     settings,
@@ -129,6 +331,8 @@ rateRouter.get('/rates/card', requireRates, async (req: Request, res: Response) 
         max_value: e.settings[r.key]?.max_value ?? null,
       })),
       oda: e.d.oda,
+      chart: e.chart,
+      assigned_chart: e.assigned ? { id: (e.assigned as any).id, name: e.assigned.name } : null,
       source: e.source,
       customer_id: customerId || null,
       customer_card: cardMeta(e.row),
@@ -174,6 +378,8 @@ rateRouter.post('/rates/customer/:customer_id/copy', requireModule('settings'), 
     const row = existing
       ? await db.update(CUSTOMER_CARDS, { id: `eq.${customerId}` }, snapshot)
       : await db.insert(CUSTOMER_CARDS, { id: customerId, customer_id: customerId, use_custom: true, ...snapshot, created_at: now });
+    // Creating a personal chart puts the customer on it, even from a special chart
+    if (!existing && cust.rate_chart_id) await db.update('customers', { id: `eq.${customerId}` }, { rate_chart_id: null });
 
     const user = (req as any).user;
     if (user?.email) {
@@ -277,7 +483,9 @@ rateRouter.post('/rates/quote', requireRates, async (req: Request, res: Response
     if (!body.origin?.zone || !body.dest?.zone) {
       return res.status(400).json({ detail: 'Please choose both a pickup and a delivery location.' });
     }
-    const quote = engine.buildQuote(body, e.settings, e.specials, e.matrix, e.d.oda);
+    const quote = e.chart
+      ? engine.buildChartQuote(body, e.chart, e.settings)
+      : engine.buildQuote(body, e.settings, e.specials, e.matrix, e.d.oda);
     res.json({ ...quote, card_source: e.source });
   } catch (err: any) {
     res.status(500).json({ detail: err.message });
@@ -524,7 +732,9 @@ rateRouter.post('/rates/quotes', requireRates, async (req: Request, res: Respons
     if (!body.origin?.zone || !body.dest?.zone) {
       return res.status(400).json({ detail: 'Please choose both a pickup and a delivery location.' });
     }
-    const q = engine.buildQuote(body, e.settings, e.specials, e.matrix, e.d.oda);
+    const q = e.chart
+      ? engine.buildChartQuote(body, e.chart, e.settings)
+      : engine.buildQuote(body, e.settings, e.specials, e.matrix, e.d.oda);
     const user = (req as any).user;
 
     const row = await db.insert('rate_quotes', {

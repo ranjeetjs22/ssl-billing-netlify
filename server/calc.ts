@@ -69,6 +69,11 @@ export interface LrItem {
   weight: number;
   rate_kg: number;
   amount: number;
+  /** true when `amount` is a special chart's minimum charge, not weight × rate. */
+  min_applied: boolean;
+  /** Out of delivery area. Its amount is billed as an "ODA Charges" extra charge. */
+  oda: boolean;
+  oda_amount: number;
   /** What we paid for this trip INCLUDING the vendor's GST, as entered. null = not costed yet. */
   cost_incl_gst: number | null;
   /** true when that amount includes 18% GST; false for a vendor who charged no GST. */
@@ -110,6 +115,9 @@ export function lrItemsList(raw: any): LrItem[] {
       weight,
       rate_kg: rate,
       amount: r2(amount),
+      min_applied: x.min_applied === true,
+      oda: x.oda === true,
+      oda_amount: r2(num(x.oda_amount)),
       // Blank stays null so an uncosted LR is never read as a free trip.
       cost_incl_gst: paid.combined,
       gst_included: paid.gstIncluded,

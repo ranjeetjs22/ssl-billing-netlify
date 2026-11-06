@@ -567,8 +567,10 @@ customerRouter.post('/customers', requireModule('customers'), async (req: Reques
     const user = (req as any).user;
     const userId = user?.id || '5fecd6f5-7c32-488c-b1bc-b2a5f80b6927';
 
+    // Assigning a rate chart is admin-only and has its own route
+    const { rate_chart_id: _chart, ...fields } = body;
     const data = {
-      ...body,
+      ...fields,
       user_id: userId,
       name: body.name.trim(),
       is_active: body.is_active ?? true,
@@ -597,6 +599,8 @@ customerRouter.put('/customers/:customer_id', requireModule('customers'), async 
 
     const data = { ...req.body, updated_at: new Date().toISOString() };
     delete data.id;
+    // Assigning a rate chart is admin-only and has its own route
+    delete data.rate_chart_id;
     const { row: updatedRow, dropped } = await db.updateEx('customers', { id: `eq.${custId}` }, data);
     const row = await preserveDroppedFields('customers', updatedRow, data, dropped);
 

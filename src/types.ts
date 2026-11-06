@@ -161,6 +161,11 @@ export interface LrItem {
   weight: number;
   rate_kg: number;
   amount: number;
+  /** true when `amount` is a special chart's minimum charge, not weight × rate. */
+  min_applied?: boolean;
+  /** Out of delivery area. Its amount is billed as an "ODA Charges" extra charge. */
+  oda?: boolean;
+  oda_amount?: number;
   /** What we paid for this trip including the vendor's GST, as entered. */
   cost_incl_gst?: number | null;
   /** true when cost_incl_gst includes 18% GST. */

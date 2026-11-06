@@ -7,6 +7,9 @@
  */
 export {
   buildQuote,
+  buildChartQuote,
+  priceOnChart,
+  chartOda,
   resolveRate,
   computeWeight,
   fuelHikePercent,
@@ -29,6 +32,9 @@ export type {
   MatrixRow,
   OdaSlab,
   RateSettings,
+  SlabChart,
+  ChartSlab,
+  ChartPrice,
 } from '../../server/rateEngine.js';
 
 import type { Place as _Place } from '../../server/rateEngine.js';

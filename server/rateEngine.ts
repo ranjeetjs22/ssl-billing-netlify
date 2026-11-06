@@ -144,7 +144,7 @@ function placeMatches(place: Place, kind: PlaceKind, value: string): boolean {
 
 export interface ResolvedRate {
   rate_per_kg: number;
-  source: 'special' | 'matrix' | 'override' | 'none';
+  source: 'special' | 'matrix' | 'chart' | 'override' | 'none';
   note?: string;
   matched?: string;
 }
@@ -302,6 +302,25 @@ export interface Quote {
   round_off: number;
   grand_total: number;
   per_kg_effective: number;
+  /** Anything the person quoting should know, e.g. a heavier weight would cost less. */
+  note?: string;
+}
+
+/** Subtotal, GST and round-off shared by every kind of quote. */
+function quoteTotals(lines: ChargeLine[], settings: RateSettings, chargeable: number) {
+  const subtotal = r2(lines.reduce((a, l) => a + l.amount, 0));
+  const gstRate = setting(settings, 'gst_rate', 18);
+  const gstAmount = r2((subtotal * gstRate) / 100);
+  const preRound = r2(subtotal + gstAmount);
+  const grand = Math.round(preRound);
+  return {
+    subtotal,
+    gst_rate: gstRate,
+    gst_amount: gstAmount,
+    round_off: r2(grand - preRound),
+    grand_total: grand,
+    per_kg_effective: chargeable > 0 ? r2(grand / chargeable) : 0,
+  };
 }
 
 export function buildQuote(
@@ -382,13 +401,6 @@ export function buildQuote(
   if (input.to_pay) push('to_pay', 'To-Pay Charge', setting(settings, 'to_pay', 0), 'Per LR');
   if (input.cheque_payment) push('cheque_handling', 'Cheque Handling', setting(settings, 'cheque_handling', 0), 'Per LR');
 
-  // ---- totals ----
-  const subtotal = r2(lines.reduce((a, l) => a + l.amount, 0));
-  const gstRate = setting(settings, 'gst_rate', 18);
-  const gstAmount = r2((subtotal * gstRate) / 100);
-  const preRound = r2(subtotal + gstAmount);
-  const grand = Math.round(preRound);
-
   return {
     origin: input.origin,
     dest: input.dest,
@@ -398,11 +410,153 @@ export function buildQuote(
     min_lr_applied: minLrApplied,
     fuel_hike_pct: hikePct,
     lines,
-    subtotal,
-    gst_rate: gstRate,
-    gst_amount: gstAmount,
-    round_off: r2(grand - preRound),
-    grand_total: grand,
-    per_kg_effective: cw > 0 ? r2(grand / cw) : 0,
+    ...quoteTotals(lines, settings, cw),
+  };
+}
+
+// ---------------------------------------------------------------- special (slab) charts
+/**
+ * A named chart shared by many customers, e.g. Medical. Each slab starts at `from_kg`
+ * and runs up to the next slab. The whole consignment is charged at its slab's rate for
+ * the destination zone, never less than that slab's minimum charge for the zone.
+ */
+export interface ChartSlab {
+  from_kg: number | string;
+  rates: Record<string, number | string>;
+  min_charges?: Record<string, number | string>;
+}
+
+export interface SlabChart {
+  id?: string;
+  name: string;
+  /** Zones it can be booked from; empty = any. */
+  origin_zones: string[];
+  /** Minimum chargeable weight per LR, kg. */
+  min_weight: number | string;
+  slabs: ChartSlab[];
+  oda_per_kg: number | string;
+  oda_min: number | string;
+  notes?: string;
+}
+
+export interface ChartPrice {
+  /** false when the chart has no price for this route; `reason` says why. */
+  available: boolean;
+  reason?: string;
+  chargeable_weight: number;
+  rate_per_kg: number;
+  min_charge: number;
+  min_applied: boolean;
+  freight: number;
+  slab_label: string;
+  /** Set when the next slab's weight would cost less than this consignment. */
+  cheaper_at?: { weight: number; freight: number };
+}
+
+const sortedSlabs = (chart: SlabChart) => [...(chart.slabs || [])].sort((a, b) => num(a.from_kg) - num(b.from_kg));
+
+/** The billed weight on a chart: the given weight, but at least the chart's minimum. */
+export function chartChargeableWeight(chart: SlabChart, weight: number): number {
+  return weight > 0 ? r2(Math.max(weight, num(chart.min_weight))) : 0;
+}
+
+export function priceOnChart(chart: SlabChart, originZone: string, destZone: string, weight: number): ChartPrice {
+  const cw = chartChargeableWeight(chart, num(weight));
+  const none = (reason: string): ChartPrice => ({
+    available: false, reason, chargeable_weight: cw, rate_per_kg: 0, min_charge: 0, min_applied: false, freight: 0, slab_label: '',
+  });
+
+  const origins = chart.origin_zones || [];
+  if (origins.length > 0 && !origins.includes(originZone)) {
+    return none(`${chart.name} has no rates from ${originZone}`);
+  }
+
+  const slabs = sortedSlabs(chart);
+  if (slabs.length === 0) return none(`${chart.name} has no rates`);
+  let idx = 0;
+  slabs.forEach((s, i) => { if (cw >= num(s.from_kg)) idx = i; });
+  const slab = slabs[idx];
+  const next = slabs[idx + 1];
+
+  const rate = num(slab.rates?.[destZone]);
+  if (rate <= 0) return none(`${chart.name} has no rate to ${destZone}`);
+
+  const min = num(slab.min_charges?.[destZone]);
+  const raw = r2(cw * rate);
+  const freight = cw > 0 ? r2(Math.max(raw, min)) : 0;
+
+  let cheaper_at: ChartPrice['cheaper_at'];
+  if (next && cw > 0) {
+    const nextWeight = num(next.from_kg);
+    const nextRate = num(next.rates?.[destZone]);
+    const nextFreight = r2(Math.max(nextWeight * nextRate, num(next.min_charges?.[destZone])));
+    if (nextRate > 0 && nextFreight < freight) cheaper_at = { weight: nextWeight, freight: nextFreight };
+  }
+
+  return {
+    available: true,
+    chargeable_weight: cw,
+    rate_per_kg: rate,
+    min_charge: min,
+    min_applied: cw > 0 && min > raw,
+    freight,
+    slab_label: next ? `${num(slab.from_kg)}-${num(next.from_kg) - 1} kg` : `${num(slab.from_kg)} kg and above`,
+    cheaper_at,
+  };
+}
+
+/** ODA on a chart: the higher of the per-kg amount and the per-LR minimum. */
+export function chartOda(chart: SlabChart, weight: number): number {
+  const cw = chartChargeableWeight(chart, num(weight));
+  if (cw <= 0) return 0;
+  return r2(Math.max(cw * num(chart.oda_per_kg), num(chart.oda_min)));
+}
+
+/** A quote on a special chart: dead weight only, and nothing but freight and ODA. */
+export function buildChartQuote(input: QuoteInput, chart: SlabChart, settings: RateSettings): Quote {
+  const dead = r2(num(input.dead_weight));
+  const price = priceOnChart(chart, input.origin.zone, input.dest.zone, dead);
+  const cw = price.chargeable_weight;
+
+  const lines: ChargeLine[] = [];
+  if (price.freight > 0) {
+    lines.push({
+      key: 'base_freight',
+      label: 'Base Freight Charge',
+      amount: price.freight,
+      hint: price.min_applied
+        ? `Minimum charge per LR (${cw} kg × ₹${price.rate_per_kg}/kg = ₹${r2(cw * price.rate_per_kg).toFixed(2)})`
+        : `${cw} kg × ₹${price.rate_per_kg}/kg (${price.slab_label})`,
+    });
+  }
+  if (input.oda && price.available) {
+    const oda = chartOda(chart, dead);
+    if (oda > 0) lines.push({ key: 'oda', label: 'ODA Charges', amount: oda, hint: `Higher of ₹${num(chart.oda_per_kg)}/kg and ₹${num(chart.oda_min)} per LR` });
+  }
+
+  return {
+    origin: input.origin,
+    dest: input.dest,
+    weight: {
+      dead_weight: dead,
+      volumetric_weight: 0,
+      chargeable_weight: cw,
+      total_boxes: 0,
+      basis: cw > dead ? 'minimum' : 'dead',
+    },
+    rate: {
+      rate_per_kg: price.rate_per_kg,
+      source: price.available ? 'chart' : 'none',
+      note: price.reason || `${chart.name} chart`,
+      matched: price.available ? `${input.origin.zone} → ${input.dest.zone} · ${price.slab_label}` : price.reason,
+    },
+    base_freight: price.freight,
+    min_lr_applied: price.min_applied,
+    fuel_hike_pct: 0,
+    lines,
+    ...quoteTotals(lines, settings, cw),
+    note: price.cheaper_at
+      ? `${price.cheaper_at.weight} kg would cost less on this chart: ₹${price.cheaper_at.freight.toFixed(2)} freight.`
+      : undefined,
   };
 }
