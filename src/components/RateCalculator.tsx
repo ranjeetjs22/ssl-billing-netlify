@@ -7,7 +7,8 @@ import { apiRequest } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
 import { buildQuote, buildChartQuote } from '../utils/rates.js';
 import type { Place, Box, Quote, SpecialRate, MatrixRow, OdaSlab, RateSettings, SlabChart } from '../utils/rates.js';
-import { SpecialCharts, RateChartPicker } from './SpecialCharts.js';
+import { SpecialChartEditor } from './SpecialCharts.js';
+import type { ChartRow } from './SpecialCharts.js';
 import { useAuth } from '../context/AuthContext.js';
 import {
   Button, IconButton, Card, Field, Input, Select, Badge, EmptyState, ErrorState,
@@ -98,7 +99,7 @@ function makeWriter(card: RateCard): CardWriter {
       addSpecial: async (row) => {
         const lane = (s: any) => `${s.origin_kind}|${String(s.origin_value).toLowerCase()}|${s.dest_kind}|${String(s.dest_value).toLowerCase()}`;
         if (card.specials.some(s => lane(s) === lane(row))) {
-          throw new Error('A special rate already exists for that lane. Edit it instead.');
+          throw new Error('A rate already exists for that route. Edit it instead.');
         }
         await put({ specials: [...card.specials, { ...row, is_active: true }] });
       },
@@ -351,7 +352,7 @@ const RateChart: React.FC<{
     <Card padded={false} className="overflow-hidden">
       <PanelHead
         title="Base zone rate chart"
-        hint="Rupees per kg. Rows are pickup zones, columns are delivery zones. Special rates override these."
+        hint="Rupees per kg. Rows are pickup zones, columns are delivery zones. City and state rates override these."
         actions={canEdit && (editing ? (
           <>
             <Button variant="ghost" size="sm"
@@ -499,9 +500,9 @@ const SpecialRates: React.FC<{
       await reload();
       setDraft({});
       setEditing(false);
-      onSaved(`Saved ${updated} special rate${updated === 1 ? '' : 's'}.`);
+      onSaved(`Saved ${updated} rate${updated === 1 ? '' : 's'}.`);
     } catch (err: any) {
-      setError(err.message || 'Could not save the special rates.');
+      setError(err.message || 'Could not save these rates.');
     } finally {
       setSaving(false);
     }
@@ -528,9 +529,9 @@ const SpecialRates: React.FC<{
       await reload();
       setNewRow({ origin_kind: 'zone', origin_value: '', dest_kind: 'city', dest_value: '', rate_per_kg: '', note: '' });
       setAdding(false);
-      onSaved('Special rate added.');
+      onSaved('Rate added.');
     } catch (err: any) {
-      setError(err.message || 'Could not add the special rate.');
+      setError(err.message || 'Could not add this rate.');
     } finally {
       setSaving(false);
     }
@@ -545,7 +546,7 @@ const SpecialRates: React.FC<{
       await reload();
       onSaved(`Removed ${r.origin_value} → ${r.dest_value}.`);
     } catch (err: any) {
-      setError(err.message || 'Could not remove the special rate.');
+      setError(err.message || 'Could not remove this rate.');
     } finally {
       setSaving(false);
     }
@@ -589,7 +590,7 @@ const SpecialRates: React.FC<{
   return (
     <Card padded={false} className="overflow-hidden">
       <PanelHead
-        title="Special rates"
+        title="City and state rates"
         hint={`${active.length} lanes priced outside the zone chart. The most specific match wins.`}
         actions={canEdit && (editing ? (
           <>
@@ -617,7 +618,7 @@ const SpecialRates: React.FC<{
       <div className="px-3 sm:px-4 py-2.5 border-b border-line">
         <div className="relative sm:max-w-xs">
           <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none z-10" aria-hidden="true" />
-          <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search a lane" aria-label="Search special rates" className="pl-8" />
+          <Input value={q} onChange={e => setQ(e.target.value)} placeholder="Search a lane" aria-label="Search city and state rates" className="pl-8" />
         </div>
       </div>
 
@@ -678,7 +679,7 @@ const SpecialRates: React.FC<{
       )}
 
       {rows.length === 0 ? (
-        <EmptyState title="No matching special rate" message="Try a different city, state or zone." />
+        <EmptyState title="No matching rate" message="Try a different city, state or zone." />
       ) : (
         <>
           {/* phone: one row per lane */}
@@ -880,7 +881,169 @@ const ChargesEditor: React.FC<{
 };
 
 /* ================================================================ main */
-type Tab = 'calculator' | 'chart' | 'special' | 'charges' | 'library';
+type Tab = 'calculator' | 'charts';
+
+/* ------------------------------------------------------------ all rate charts */
+type ChartSection = 'zones' | 'lanes' | 'charges';
+
+/**
+ * One list of every chart: Global, the shared charts and customers' personal copies.
+ * Pick one to edit it. Which customer uses which chart is set on the customer.
+ */
+const RateChartsTab: React.FC<{
+  customers: CustomerLite[];
+  zones: { code: string; name: string; sort_order: number }[];
+  canEdit: boolean;
+  onSaved: (msg: string) => void;
+  onChanged: () => void;
+}> = ({ customers, zones, canEdit, onSaved, onChanged }) => {
+  // 'global', 'new', 'chart:<id>' or 'personal:<customer id>'
+  const [target, setTarget] = useState('global');
+  const [charts, setCharts] = useState<ChartRow[]>([]);
+  const [personals, setPersonals] = useState<{ customer_id: string; use_custom: boolean; copied_at?: string | null }[]>([]);
+  const [editCard, setEditCard] = useState<RateCard | null>(null);
+  const [section, setSection] = useState<ChartSection>('zones');
+  const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [kind, targetId] = target.includes(':') ? target.split(':') as [string, string] : [target, ''];
+  const usesRateGrid = kind === 'global' || kind === 'personal';
+
+  const loadList = useCallback(async () => {
+    const [c, p] = await Promise.all([
+      apiRequest<{ items: ChartRow[] }>('/rates/charts'),
+      apiRequest<{ customer_id: string; use_custom: boolean; copied_at?: string | null }[]>('/rates/customer-cards'),
+    ]);
+    setCharts(c.items || []);
+    setPersonals(p || []);
+  }, []);
+
+  useEffect(() => { loadList().catch(err => setError(err.message || 'Could not load the charts.')); }, [loadList]);
+
+  const loadEditCard = useCallback(async () => {
+    if (!usesRateGrid) return;
+    const q = kind === 'personal' ? `?customer_id=${encodeURIComponent(targetId)}&mode=custom` : '';
+    setEditCard(await apiRequest<RateCard>(`/rates/card${q}`));
+    onChanged();
+  }, [usesRateGrid, kind, targetId, onChanged]);
+
+  useEffect(() => {
+    setEditCard(null);
+    setConfirm(null);
+    setError(null);
+    loadEditCard().catch(err => setError(err.message || 'Could not load this chart.'));
+  }, [target]);
+
+  const writer = useMemo(() => (editCard ? makeWriter(editCard) : null), [editCard]);
+  const nameOf = (id: string) => customers.find(c => c.id === id)?.name || 'Client';
+  const chart = charts.find(c => c.id === targetId);
+  const personal = personals.find(p => p.customer_id === targetId);
+
+  const runPersonal = async (action: 'reset' | 'delete') => {
+    setBusy(true);
+    setError(null);
+    try {
+      if (action === 'reset') {
+        await apiRequest(`/rates/customer/${targetId}/copy`, { method: 'POST' });
+        await loadEditCard();
+        onSaved(`${nameOf(targetId)}'s personal copy now matches Global again.`);
+      } else {
+        await apiRequest(`/rates/customer/${targetId}`, { method: 'DELETE' });
+        await loadList();
+        setTarget('global');
+        onChanged();
+        onSaved(`Personal copy deleted. ${nameOf(targetId)} now uses the Global chart.`);
+      }
+      setConfirm(null);
+    } catch (err: any) {
+      setError(err.message || 'Could not change this chart.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const usedBy = kind === 'global'
+    ? 'The default for every client who is not given another chart.'
+    : kind === 'personal'
+      ? `${nameOf(targetId)}'s own copy of Global${personal?.copied_at ? `, made on ${String(personal.copied_at).slice(0, 10)}` : ''}. Changes to Global do not reach it.${personal?.use_custom === false ? ' Not in use right now.' : ''}`
+      : kind === 'chart'
+        ? (chart?.customers.length
+          ? `Used by ${chart.customers.map(c => c.name).join(', ')}. Edits apply to their next bills; saved bills keep their amounts.`
+          : 'No clients on this chart yet.')
+        : 'Give the chart a name and its rates, then assign it to clients.';
+
+  return (
+    <div className="space-y-3 sm:space-y-4">
+      <Card>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="rc-chart" className="text-xs font-medium text-ink-soft shrink-0">Chart</label>
+          <Select id="rc-chart" className="w-full sm:w-72" value={target} onChange={e => setTarget(e.target.value)}>
+            <option value="global">Global chart (default)</option>
+            {charts.map(c => <option key={c.id} value={`chart:${c.id}`}>{c.name}</option>)}
+            {personals.map(p => <option key={p.customer_id} value={`personal:${p.customer_id}`}>Personal copy: {nameOf(p.customer_id)}</option>)}
+            {target === 'new' && <option value="new">New chart</option>}
+          </Select>
+          {canEdit && kind === 'personal' && !confirm && (
+            <span className="inline-flex items-center gap-1">
+              <Button variant="ghost" size="sm" icon={<RotateCcw />} onClick={() => setConfirm('reset')}>Reset to Global</Button>
+              <Button variant="ghost" size="sm" icon={<Trash2 />} className="hover:text-danger-ink" onClick={() => setConfirm('delete')}>Delete</Button>
+            </span>
+          )}
+          {confirm && (
+            <span className="inline-flex flex-wrap items-center gap-2">
+              <span className="text-xs text-danger-ink">
+                {confirm === 'reset' ? "Replace this copy's rates with Global's?" : 'Delete this personal copy?'}
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>Keep</Button>
+              <Button variant="danger" size="sm" loading={busy} onClick={() => runPersonal(confirm)}>
+                {confirm === 'reset' ? 'Reset' : 'Delete'}
+              </Button>
+            </span>
+          )}
+          {canEdit && (
+            <Button variant="secondary" size="sm" icon={<Plus />} className="sm:ml-auto" onClick={() => setTarget('new')}>New chart</Button>
+          )}
+        </div>
+        <p className="mt-2 text-xs text-ink-faint">{usedBy}</p>
+        <p className="text-xs text-ink-faint">To change which chart a client uses, open the client and go to Customer info.</p>
+        {error && <div className="mt-2"><FormError message={error} /></div>}
+      </Card>
+
+      {usesRateGrid && (
+        <Segmented<ChartSection>
+          label="Part of this chart"
+          value={section}
+          onChange={setSection}
+          options={[
+            { value: 'zones', label: 'Zone rates' },
+            { value: 'lanes', label: 'City & state rates' },
+            { value: 'charges', label: 'Charges' },
+          ]}
+        />
+      )}
+      {usesRateGrid && !editCard && !error && <Spinner label="Loading chart" />}
+      {usesRateGrid && editCard && writer && (
+        <>
+          {section === 'zones' && <RateChart key={target} card={editCard} writer={writer} canEdit={canEdit} onSaved={onSaved} reload={loadEditCard} />}
+          {section === 'lanes' && <SpecialRates key={target} card={editCard} writer={writer} canEdit={canEdit} onSaved={onSaved} reload={loadEditCard} />}
+          {section === 'charges' && <ChargesEditor key={target} card={editCard} writer={writer} canEdit={canEdit} onSaved={onSaved} reload={loadEditCard} />}
+        </>
+      )}
+
+      {(kind === 'new' || chart) && (
+        <SpecialChartEditor
+          key={target}
+          chart={chart || null}
+          zones={[...zones].sort((a, b) => a.sort_order - b.sort_order)}
+          canEdit={canEdit}
+          onSaved={async (id, msg) => { await loadList(); setTarget(`chart:${id}`); onChanged(); onSaved(msg); }}
+          onDeleted={async (msg) => { await loadList(); setTarget('global'); onChanged(); onSaved(msg); }}
+        />
+      )}
+    </div>
+  );
+};
 
 interface CustomerLite { id: string; name: string; city?: string }
 
@@ -916,8 +1079,6 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
   // Which customer's chart is on screen ('' = the global chart)
   const [customers, setCustomers] = useState<CustomerLite[]>([]);
   const [customerId, setCustomerId] = useState('');
-  const [cardBusy, setCardBusy] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
   const firstLoad = useRef(true);
 
   const loadCard = useCallback(async () => {
@@ -944,39 +1105,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
       .catch(() => setCustomers([]));
   }, []);
 
-  const writer = useMemo(() => (card ? makeWriter(card) : null), [card]);
   const selectedCustomer = customers.find(c => c.id === customerId);
-  const cardMeta = card?.customer_card;
-
-  /** Create or reset the personal chart as a fresh copy of the global one. */
-  const copyFromGlobal = async () => {
-    if (!customerId) return;
-    setCardBusy(true);
-    try {
-      await apiRequest(`/rates/customer/${customerId}/copy`, { method: 'POST' });
-      await loadCard();
-      setToast(cardMeta?.exists ? 'Personal chart reset to a fresh copy of the global chart.' : 'Personal rate chart created from the global chart.');
-    } catch (err: any) {
-      setToast(err.message || 'Could not copy the global chart.');
-    } finally {
-      setCardBusy(false);
-    }
-  };
-
-  const deleteCustomCard = async () => {
-    if (!customerId) return;
-    setCardBusy(true);
-    try {
-      await apiRequest(`/rates/customer/${customerId}`, { method: 'DELETE' });
-      setConfirmDelete(false);
-      await loadCard();
-      setToast('Personal chart removed. This customer now uses the global chart.');
-    } catch (err: any) {
-      setToast(err.message || 'Could not remove the personal chart.');
-    } finally {
-      setCardBusy(false);
-    }
-  };
 
   const options = useMemo(() => (card ? buildOptions(card) : []), [card]);
 
@@ -1046,23 +1175,14 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
   };
 
   if (loading) return <Spinner label="Loading rate card" />;
-  if (loadError || !card || !writer) return <Card padded={false}><ErrorState message={loadError || undefined} onRetry={loadCard} /></Card>;
+  if (loadError || !card) return <Card padded={false}><ErrorState message={loadError || undefined} onRetry={loadCard} /></Card>;
 
-  const onChart = Boolean(card.chart);
-  // A special chart has its own editor: the global and personal chart tabs don't apply to it
   const TABS: { key: Tab; label: string }[] = [
     { key: 'calculator', label: 'Calculator' },
-    ...(onChart ? [] : [
-      { key: 'chart' as Tab, label: 'Rate chart' },
-      { key: 'special' as Tab, label: 'Special rates' },
-      { key: 'charges' as Tab, label: 'Charges' },
-    ]),
-    { key: 'library', label: 'Special charts' },
+    { key: 'charts', label: 'Rate charts' },
   ];
-  const activeTab: Tab = TABS.some(t => t.key === tab) ? tab : 'calculator';
-  const onCustomer = card.source === 'customer';
-  // Remount the editors when the card changes so half-typed edits never leak across charts
-  const editorKey = `${card.source}:${card.customer_id || 'global'}`;
+  const onChart = Boolean(card.chart);
+  const chartInUse = card.chart ? `${card.chart.name} chart` : card.source === 'customer' ? 'Personal copy' : 'Global chart';
 
   const st = card.settings;
   const INSURANCE = [
@@ -1091,89 +1211,28 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
     <div className="space-y-3 sm:space-y-4">
       {toast && <Toast message={toast} onDismiss={() => setToast(null)} />}
 
-      <PillTabs<Tab> tabs={TABS} value={activeTab} onChange={setTab} />
+      <PillTabs<Tab> tabs={TABS} value={tab} onChange={setTab} />
 
-      {/* -------------------------------------------- whose chart is this */}
-      <Card>
-        <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-3">
-          <label htmlFor="rc-customer" className="text-xs font-medium text-ink-soft shrink-0">Rate chart for</label>
-          <Select id="rc-customer" className="md:w-72" value={customerId}
-            onChange={e => { setCustomerId(e.target.value); setConfirmDelete(false); }}>
-            <option value="">Global chart (all customers)</option>
-            {customers.map(c => (
-              <option key={c.id} value={c.id}>{c.name}{c.city ? ` (${c.city})` : ''}</option>
-            ))}
-          </Select>
+      {tab === 'charts' && (
+        <RateChartsTab customers={customers} zones={card.zones} canEdit={canEditRates} onSaved={setToast} onChanged={loadCard} />
+      )}
 
-          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2 text-sm">
-            {!customerId ? (
-              <span className="text-xs text-ink-faint">Default prices for every customer, unless you assign them another chart.</span>
-            ) : !cardMeta?.exists ? (
-              <>
-                <RateChartPicker key={`${customerId}:none`} customerId={customerId} canEdit={canEditRates}
-                  onChanged={label => { loadCard(); setToast(`${selectedCustomer?.name || 'This customer'} is now billed on: ${label}.`); }} />
-                {canEditRates && (
-                  <Button variant="secondary" size="sm" icon={<Plus />} onClick={copyFromGlobal} loading={cardBusy}>
-                    Create personal chart
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
-                <RateChartPicker key={`${customerId}:personal`} customerId={customerId} canEdit={canEditRates}
-                  onChanged={label => { loadCard(); setToast(`${selectedCustomer?.name || 'This customer'} is now billed on: ${label}.`); }} />
-                {canEditRates && (
-                  confirmDelete ? (
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-danger-ink">Delete this personal chart?</span>
-                      <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>Keep</Button>
-                      <Button variant="danger" size="sm" onClick={deleteCustomCard} loading={cardBusy}>Delete</Button>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 md:ml-auto">
-                      <Button variant="ghost" size="sm" icon={<RotateCcw />} onClick={copyFromGlobal} loading={cardBusy}>
-                        Reset from global
-                      </Button>
-                      <Button variant="ghost" size="sm" icon={<Trash2 />} onClick={() => setConfirmDelete(true)}
-                        className="hover:text-danger-ink">
-                        Delete
-                      </Button>
-                    </span>
-                  )
-                )}
-              </>
-            )}
+      {tab === 'calculator' && (
+        <Card>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3">
+            <label htmlFor="rc-customer" className="text-xs font-medium text-ink-soft shrink-0">Quote for</label>
+            <Select id="rc-customer" className="sm:w-72" value={customerId} onChange={e => setCustomerId(e.target.value)}>
+              <option value="">No client (Global chart)</option>
+              {customers.map(c => (
+                <option key={c.id} value={c.id}>{c.name}{c.city ? ` (${c.city})` : ''}</option>
+              ))}
+            </Select>
+            <span className="text-xs text-ink-faint">Rates from: <span className="font-medium text-ink-soft">{chartInUse}</span></span>
           </div>
-        </div>
-        {onChart && (
-          <p className="mt-2 text-xs text-ink-faint">
-            {selectedCustomer?.name || 'This customer'} is billed on the {card.chart!.name} chart, shared with every customer on it. Edit it under Special charts.
-          </p>
-        )}
-        {customerId && cardMeta?.exists && !onChart && (
-          <p className="mt-2 text-xs text-ink-faint">
-            {onCustomer
-              ? `Showing and editing ${selectedCustomer?.name || 'this customer'}'s personal chart. Changes to the global chart do not affect it.`
-              : `${selectedCustomer?.name || 'This customer'} is billed on the global chart, shown below - edits here change it for every customer. Their personal chart is kept; switch to it to view or edit it.`}
-            {cardMeta.copied_at && ` Copied from global on ${String(cardMeta.copied_at).slice(0, 10)}.`}
-          </p>
-        )}
-      </Card>
-
-      {activeTab === 'library' && (
-        <SpecialCharts zones={card.zones} canEdit={canEditRates} onSaved={m => { setToast(m); loadCard(); }} />
-      )}
-      {activeTab === 'chart' && (
-        <RateChart key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
-      )}
-      {activeTab === 'special' && (
-        <SpecialRates key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
-      )}
-      {activeTab === 'charges' && (
-        <ChargesEditor key={editorKey} card={card} writer={writer} canEdit={canEditRates} onSaved={setToast} reload={loadCard} />
+        </Card>
       )}
 
-      {activeTab === 'calculator' && (
+      {tab === 'calculator' && (
         <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] gap-3 sm:gap-4 items-start">
           {/* ----------------------------------------------------- inputs */}
           <Card padded={false} className="divide-y divide-line">
@@ -1196,8 +1255,7 @@ export const RateCalculator: React.FC<{ onCreateInvoice?: (q: Quote) => void }> 
                 <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                   <span className="text-ink-faint text-xs">Rate</span>
                   <span className="tabular-nums font-medium text-ink">₹{quote.rate.rate_per_kg}/kg</span>
-                  <Badge tone="neutral">{onChart ? `${card.chart!.name} chart` : quote.rate.source === 'special' ? 'Special rate' : 'Zone base rate'}</Badge>
-                  {onCustomer && <Badge tone="accent">Personal chart</Badge>}
+                  <Badge tone="neutral">{quote.rate.source === 'special' ? 'City/state rate' : chartInUse}</Badge>
                   <span className="text-ink-faint text-xs truncate min-w-0">{quote.rate.matched}</span>
                 </div>
               )}

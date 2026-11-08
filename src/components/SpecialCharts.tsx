@@ -1,12 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Plus, Trash2, Copy, Save } from 'lucide-react';
 import { apiRequest } from '../services/api.js';
 import type { SlabChart } from '../utils/rates.js';
-import { Button, IconButton, Card, Field, Input, Select, Badge, EmptyState, FormError, Spinner, cx } from './ui.js';
+import { Button, IconButton, Card, Field, Input, Select, Badge, FormError, cx } from './ui.js';
 
 interface Zone { code: string; name: string }
 
-interface ChartRow extends SlabChart {
+export interface ChartRow extends SlabChart {
   id: string;
   customers: { id: string; name: string }[];
 }
@@ -50,45 +50,24 @@ const cellCls = cx(
   'disabled:bg-surface-muted disabled:text-ink-soft',
 );
 
-/** Create, edit and delete the named charts customers can be assigned to. */
-export const SpecialCharts: React.FC<{
+/** Edit one shared chart, or create a new one when `chart` is null. */
+export const SpecialChartEditor: React.FC<{
+  chart: ChartRow | null;
   zones: Zone[];
   canEdit: boolean;
-  onSaved: (message: string) => void;
-}> = ({ zones, canEdit, onSaved }) => {
-  const [charts, setCharts] = useState<ChartRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  onSaved: (id: string, message: string) => void;
+  onDeleted: (message: string) => void;
+}> = ({ chart, zones, canEdit, onSaved, onDeleted }) => {
+  const [draft, setDraft] = useState<Draft>(chart ? toDraft(chart) : BLANK);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (selectId?: string) => {
-    try {
-      const res = await apiRequest<{ items: ChartRow[] }>('/rates/charts');
-      const items = res.items || [];
-      setCharts(items);
-      setDraft(cur => {
-        const id = selectId ?? cur?.id;
-        const row = items.find(c => c.id === id) || items[0];
-        return row ? toDraft(row) : null;
-      });
-    } catch (err: any) {
-      setError(err.message || 'Could not load the charts.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  const open = (d: Draft | null) => { setDraft(d); setError(null); setConfirmDelete(false); };
-  const set = (patch: Partial<Draft>) => setDraft(d => (d ? { ...d, ...patch } : d));
+  const set = (patch: Partial<Draft>) => setDraft(d => ({ ...d, ...patch }));
   const setSlab = (i: number, patch: Partial<DraftSlab>) =>
-    setDraft(d => (d ? { ...d, slabs: d.slabs.map((s, idx) => (idx === i ? { ...s, ...patch } : s)) } : d));
+    setDraft(d => ({ ...d, slabs: d.slabs.map((s, idx) => (idx === i ? { ...s, ...patch } : s)) }));
 
   const save = async () => {
-    if (!draft) return;
     setSaving(true);
     setError(null);
     try {
@@ -97,8 +76,7 @@ export const SpecialCharts: React.FC<{
         method: id ? 'PUT' : 'POST',
         body: JSON.stringify(body),
       });
-      await load(saved.id);
-      onSaved(`${saved.name} chart saved.`);
+      onSaved(saved.id, `${saved.name} chart saved.`);
     } catch (err: any) {
       setError(err.message || 'Could not save this chart.');
     } finally {
@@ -107,70 +85,22 @@ export const SpecialCharts: React.FC<{
   };
 
   const remove = async () => {
-    if (!draft?.id) return;
     setError(null);
     try {
       const res = await apiRequest<{ message: string }>(`/rates/charts/${draft.id}`, { method: 'DELETE' });
-      setConfirmDelete(false);
-      setDraft(null);
-      await load();
-      onSaved(res.message);
+      onDeleted(res.message);
     } catch (err: any) {
       setConfirmDelete(false);
       setError(err.message || 'Could not delete this chart.');
     }
   };
 
-  if (loading) return <Spinner label="Loading charts" />;
-
-  const current = charts.find(c => c.id === draft?.id);
   const readOnly = !canEdit;
 
   return (
     <Card>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor="sc-pick" className="text-xs font-medium text-ink-soft">Special chart</label>
-        <Select id="sc-pick" className="sm:w-56" value={draft?.id || ''} disabled={charts.length === 0}
-          onChange={e => { const c = charts.find(x => x.id === e.target.value); if (c) open(toDraft(c)); }}>
-          {!draft?.id && <option value="">{draft ? 'New chart' : 'No charts yet'}</option>}
-          {charts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </Select>
-        {canEdit && (
-          <div className="flex flex-wrap items-center gap-1 sm:ml-auto">
-            <Button type="button" variant="secondary" size="sm" icon={<Plus />} onClick={() => open(BLANK)}>New chart</Button>
-            {draft?.id && (
-              <Button type="button" variant="ghost" size="sm" icon={<Copy />}
-                onClick={() => open({ ...draft, id: null, name: `${draft.name} copy` })}>
-                Duplicate
-              </Button>
-            )}
-            {draft?.id && !confirmDelete && (
-              <Button type="button" variant="ghost" size="sm" icon={<Trash2 />} className="hover:text-danger-ink"
-                onClick={() => setConfirmDelete(true)}>
-                Delete
-              </Button>
-            )}
-            {confirmDelete && (
-              <span className="inline-flex items-center gap-1">
-                <span className="text-xs text-danger-ink">Delete this chart?</span>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>Keep</Button>
-                <Button type="button" variant="danger" size="sm" onClick={remove}>Delete</Button>
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-
-      <p className="mt-2 text-xs text-ink-faint">
-        One chart shared by every customer on it. A rate edit applies to their next bills; bills already saved keep their amounts.
-        Assign a chart on the customer's Customer info tab, or by picking the customer above.
-      </p>
-
       <div className="mt-3"><FormError message={error} /></div>
 
-      {!draft ? (
-        <EmptyState title="No special charts" message="Create one to assign it to customers." />
-      ) : (
         <div className="mt-3 space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Field label="Chart name" htmlFor="sc-name" required className="col-span-2 sm:col-span-1">
@@ -284,36 +214,43 @@ export const SpecialCharts: React.FC<{
                 {draft.id ? 'Save chart' : 'Create chart'}
               </Button>
             )}
-            {current && (
-              current.customers.length === 0 ? (
-                <Badge tone="neutral">No customers assigned</Badge>
-              ) : (
-                <span className="text-xs text-ink-soft">
-                  {current.customers.length} customer{current.customers.length === 1 ? '' : 's'}: {current.customers.map(c => c.name).join(', ')}
-                </span>
-              )
+            {canEdit && draft.id && (
+              <Button type="button" variant="ghost" size="sm" icon={<Copy />}
+                onClick={() => { setError(null); set({ id: null, name: `${draft.name} copy` }); }}>
+                Duplicate
+              </Button>
+            )}
+            {canEdit && draft.id && !confirmDelete && (
+              <Button type="button" variant="ghost" size="sm" icon={<Trash2 />} className="hover:text-danger-ink"
+                onClick={() => setConfirmDelete(true)}>
+                Delete
+              </Button>
+            )}
+            {confirmDelete && (
+              <span className="inline-flex items-center gap-1">
+                <span className="text-xs text-danger-ink">Delete this chart?</span>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>Keep</Button>
+                <Button type="button" variant="danger" size="sm" onClick={remove}>Delete</Button>
+              </span>
             )}
           </div>
         </div>
-      )}
     </Card>
   );
 };
 
-/** Shows which chart a customer is billed on and, for admins, changes it. */
-export const RateChartPicker: React.FC<{
-  customerId: string;
-  canEdit: boolean;
-  onChanged?: (label: string) => void;
-}> = ({ customerId, canEdit, onChanged }) => {
+/** The one place a customer's chart is chosen. Read-only for anyone who can't edit rates. */
+export const RateChartPicker: React.FC<{ customerId: string; canEdit: boolean }> = ({ customerId, canEdit }) => {
   const [info, setInfo] = useState<{ current: string; personal_exists: boolean; charts: { id: string; name: string }[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const load = () => apiRequest<typeof info>(`/rates/customer/${customerId}/chart`);
+
   useEffect(() => {
     let alive = true;
     setInfo(null);
-    apiRequest<typeof info>(`/rates/customer/${customerId}/chart`)
+    load()
       .then(r => { if (alive) setInfo(r); })
       .catch(() => { if (alive) setInfo(null); });
     return () => { alive = false; };
@@ -321,21 +258,21 @@ export const RateChartPicker: React.FC<{
 
   if (!info) return null;
 
-  const label = (v: string) => v === 'global' ? 'Global chart' : v === 'personal' ? 'Personal chart'
+  const label = (v: string) => v === 'global' ? 'Global chart' : v === 'personal' ? 'Personal copy'
     : info.charts.find(c => c.id === v)?.name || 'Global chart';
 
-  if (!canEdit) return <Badge tone="neutral">Billed on: {label(info.current)}</Badge>;
+  const hint = info.current === 'global'
+    ? 'The default prices.'
+    : info.current === 'personal'
+      ? "This client's own copy of Global. Edit it under Rate calculator > Rate charts."
+      : 'Shared with every client on this chart. Edit it under Rate calculator > Rate charts.';
 
-  const change = async (chart: string) => {
+  const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiRequest<{ current: string; label: string }>(`/rates/customer/${customerId}/chart`, {
-        method: 'PUT',
-        body: JSON.stringify({ chart }),
-      });
-      setInfo(i => (i ? { ...i, current: res.current } : i));
-      onChanged?.(res.label);
+      await action();
+      setInfo(await load());
     } catch (err: any) {
       setError(err.message || 'Could not change the chart.');
     } finally {
@@ -344,14 +281,29 @@ export const RateChartPicker: React.FC<{
   };
 
   return (
-    <span className="inline-flex flex-wrap items-center gap-2 min-w-0">
-      <label htmlFor={`rcp-${customerId}`} className="text-xs font-medium text-ink-soft shrink-0">Billed on</label>
-      <Select id={`rcp-${customerId}`} className="w-52" value={info.current} disabled={busy} onChange={e => change(e.target.value)}>
-        <option value="global">Global chart</option>
-        {info.personal_exists && <option value="personal">Personal chart</option>}
-        {info.charts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </Select>
-      {error && <span role="alert" className="text-xs text-danger-ink">{error}</span>}
-    </span>
+    <div className="space-y-1.5">
+      {canEdit ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Select aria-label="Rate chart for this client" className="w-56" value={info.current} disabled={busy}
+            onChange={e => run(() => apiRequest(`/rates/customer/${customerId}/chart`, {
+              method: 'PUT', body: JSON.stringify({ chart: e.target.value }),
+            }))}>
+            <option value="global">Global chart</option>
+            {info.charts.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {info.personal_exists && <option value="personal">Personal copy</option>}
+          </Select>
+          {!info.personal_exists && (
+            <Button type="button" variant="ghost" size="sm" icon={<Copy />} disabled={busy}
+              onClick={() => run(() => apiRequest(`/rates/customer/${customerId}/copy`, { method: 'POST' }))}>
+              Make a personal copy of Global
+            </Button>
+          )}
+        </div>
+      ) : (
+        <Badge tone="neutral">{label(info.current)}</Badge>
+      )}
+      <p className="text-xs text-ink-faint">{hint}</p>
+      {error && <p role="alert" className="text-xs text-danger-ink">{error}</p>}
+    </div>
   );
 };

@@ -466,7 +466,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
   // ---- Rate / Kg from the rate chart (the customer's personal one when they have it) ----
   // 'auto' = whatever the customer is set to; the user can flip to the other chart per bill.
-  const [rateMode, setRateMode] = useState<'auto' | 'chart' | 'custom' | 'global'>('auto');
+  const [rateMode, setRateMode] = useState<'auto' | 'global'>('auto');
   const [rateCard, setRateCard] = useState<InvoiceRateCard | null>(null);
   useEffect(() => { setRateMode('auto'); }, [selectedCustomerId]);
   useEffect(() => {
@@ -478,6 +478,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       .catch(() => { if (alive) setRateCard(null); });   // no rate access: rates stay manual
     return () => { alive = false; };
   }, [selectedCustomerId, rateMode]);
+
+  // The chart this client normally bills on; null when that is simply Global
+  const clientChart = rateCard?.assigned_chart?.name
+    || (rateCard?.customer_card?.exists && rateCard.customer_card.use_custom ? 'Personal copy' : null);
 
   /** Suggested rate per LR line, keyed by line. */
   const rateSuggestions = useMemo(() => {
@@ -514,7 +518,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       }
       const r = resolveRate(origin, dest, rateCard.specials, rateCard.matrix);
       out[l.key] = r.rate_per_kg > 0
-        ? { rate: r.rate_per_kg, label: `${rateCard.source === 'customer' ? 'Personal' : 'Global'} · ${r.source === 'special' ? 'special' : `${origin.zone}→${dest.zone}`}` }
+        ? { rate: r.rate_per_kg, label: `${rateCard.source === 'customer' ? 'Personal' : 'Global'} · ${r.source === 'special' ? 'city/state rate' : `${origin.zone}→${dest.zone}`}` }
         : null;
     }
     return out;
@@ -1135,27 +1139,19 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
           >
             {rateCard && (
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 mb-3">
-                <span className="text-xs font-medium text-ink-soft">Rate / kg from</span>
-                {rateCard.customer_card?.exists || rateCard.assigned_chart ? (
-                  <Segmented
-                    size="sm"
-                    label="Rate chart for this bill"
-                    options={[
-                      ...(rateCard.assigned_chart ? [{ value: 'chart', label: rateCard.assigned_chart.name }] : []),
-                      ...(rateCard.customer_card?.exists ? [{ value: 'custom', label: 'Personal chart' }] : []),
-                      { value: 'global', label: 'Global chart' },
-                    ] as { value: 'chart' | 'custom' | 'global'; label: string }[]}
-                    value={rateCard.source === 'chart' ? 'chart' : rateCard.source === 'customer' ? 'custom' : 'global'}
-                    onChange={(v) => {
-                      setRateMode(v);
-                      // Switching charts re-prices every line, including ones typed by hand
+                <span className="text-xs font-medium text-ink-soft">Rates from</span>
+                <Badge>{rateMode === 'global' || !clientChart ? 'Global chart' : clientChart}</Badge>
+                {clientChart && (
+                  <button type="button"
+                    onClick={() => {
+                      setRateMode(rateMode === 'global' ? 'auto' : 'global');
+                      // Switching re-prices every line, including ones typed by hand
                       setLrLines(prev => prev.map(l => ({ ...l, rate_auto: true, oda_auto: true })));
                     }}
-                  />
-                ) : (
-                  <Badge>Global chart</Badge>
+                    className="text-xs font-medium text-accent-ink hover:underline cursor-pointer">
+                    {rateMode === 'global' ? `Back to ${clientChart}` : 'Use Global chart for this bill'}
+                  </button>
                 )}
-                <span className="text-xs text-ink-faint">Filled from From / To; type a rate to override.</span>
               </div>
             )}
 
