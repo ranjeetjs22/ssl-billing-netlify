@@ -166,7 +166,10 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
             <span className="font-mono text-[13px] font-medium text-ink truncate">{inv.invoice_no}</span>
             {inv.doc_type === 'internal' && <Badge>Non-GST</Badge>}
           </div>
-          <div className="text-xs text-ink-faint tabular-nums">{inv.invoice_date}</div>
+          <div className="text-xs text-ink-faint tabular-nums">
+            {inv.invoice_date}
+            {inv.due_date && !['paid', 'cancelled'].includes(inv.display_status || '') && ` · due ${inv.due_date}`}
+          </div>
         </div>
       ),
     },
@@ -291,7 +294,10 @@ export const InvoiceList: React.FC<InvoiceListProps> = ({
         </div>
 
         <div className="flex items-baseline justify-between gap-3 text-xs">
-          <span className="text-ink-faint tabular-nums">{inv.invoice_date}</span>
+          <span className="text-ink-faint tabular-nums">
+            {inv.invoice_date}
+            {inv.due_date && !['paid', 'cancelled'].includes(inv.display_status || '') && ` · due ${inv.due_date}`}
+          </span>
           {bal > 0.5 ? (
             <span className="text-warning-ink tabular-nums">Balance ₹{formatINR(bal)}</span>
           ) : (

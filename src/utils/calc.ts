@@ -17,5 +17,6 @@ export {
   amountInWords,
   splitInclusive,
   VENDOR_GST_RATE,
+  dueDateFor,
 } from '../../server/calc.js';
 export type { LrItem, InvoiceTotals } from '../../server/calc.js';

@@ -447,12 +447,9 @@ invoiceRouter.post('/invoices', requireModule('invoices'), async (req: Request, 
           phone: cust.phone || '',
         };
 
-    let dueDate = body.due_date;
-    if (!dueDate && cust.credit_days) {
-      const d = new Date(invoiceDate);
-      d.setDate(d.getDate() + parseInt(cust.credit_days, 10));
-      dueDate = d.toISOString().slice(0, 10);
-    }
+    // A typed due date wins; otherwise credit days, then the payment terms
+    const dueDate = body.due_date
+      || calc.dueDateFor(invoiceDate, cust.credit_days, body.payment_terms || cust.payment_terms);
 
     const effectivePlaceOfSupply = body.place_of_supply || shipTo?.state || cust.state || 'Gujarat';
 
@@ -682,7 +679,10 @@ invoiceRouter.put('/invoices/:invoice_id', requireModule('invoices'), async (req
       gross_profit: totals.gross_profit,
       input_gst: totals.input_gst,
       payment_terms: body.payment_terms !== undefined ? body.payment_terms : old.payment_terms,
-      due_date: body.due_date !== undefined ? body.due_date : old.due_date,
+      // A bill saved without a due date gets one from credit days or its terms
+      due_date: (body.due_date !== undefined ? body.due_date : old.due_date)
+        || calc.dueDateFor(body.invoice_date || old.invoice_date, cust?.credit_days,
+          body.payment_terms !== undefined ? body.payment_terms : old.payment_terms),
       notes: body.notes !== undefined ? body.notes : old.notes,
       updated_at: new Date().toISOString(),
     };

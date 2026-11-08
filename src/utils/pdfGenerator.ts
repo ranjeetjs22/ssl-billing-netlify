@@ -182,7 +182,7 @@ export async function printInvoicePDF(inv: Invoice, company: CompanySettings, ba
         internal ? 'Delivery State' : 'Place of Supply',
         inv.place_of_supply || '-',
       ],
-      ['Payment Terms', { content: inv.payment_terms || '-', colSpan: 3 }],
+      ['Payment Terms', inv.payment_terms || '-', 'Due Date', inv.due_date || '-'],
     ],
   });
 

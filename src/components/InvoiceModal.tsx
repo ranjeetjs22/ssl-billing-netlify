@@ -4,7 +4,7 @@ import { apiRequest } from '../services/api.js';
 import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice, ShipToLocation } from '../types.js';
 import { formatINR } from '../utils/format.js';
 import { lookupGSTIN, lookupPincode, isValidGSTINFormat } from '../utils/gstLookup.js';
-import { compute, r2, splitInclusive, VENDOR_GST_RATE } from '../utils/calc.js';
+import { compute, r2, splitInclusive, VENDOR_GST_RATE, dueDateFor } from '../utils/calc.js';
 import { resolveRate, placeFromName, priceOnChart, chartOda, num } from '../utils/rates.js';
 import type { SpecialRate, MatrixRow, PlaceLookup, SlabChart } from '../utils/rates.js';
 import {
@@ -201,6 +201,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
   const [placeOfSupply, setPlaceOfSupply] = useState(invoiceToEdit?.place_of_supply || 'Gujarat');
   const [paymentTerms, setPaymentTerms] = useState(invoiceToEdit?.payment_terms || 'Net 15 Days');
   const [dueDate, setDueDate] = useState(invoiceToEdit?.due_date || '');
+  // true while the due date follows the bill date, credit days and terms; typing one turns it off.
+  // A saved bill keeps its due date.
+  const [dueAuto, setDueAuto] = useState(!isEditMode);
   const [notes, setNotes] = useState(invoiceToEdit?.notes || '');
 
   const [saving, setSaving] = useState(false);
@@ -350,11 +353,6 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
     if (cust.payment_terms) {
       setPaymentTerms(cust.payment_terms);
     }
-    if (cust.credit_days) {
-      const d = new Date(invoiceDate);
-      d.setDate(d.getDate() + Number(cust.credit_days));
-      setDueDate(d.toISOString().slice(0, 10));
-    }
     // Default Ship To details when same as buyer
     setShipToName(cust.name);
     setShipToAddress(cust.shipping_address || cust.address || '');
@@ -372,6 +370,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       applyCustomerDefaults(selected);
     }
   };
+
+  // Due date follows the bill date, the customer's credit days and the payment terms
+  useEffect(() => {
+    if (!dueAuto) return;
+    const cust = customers.find(c => c.id === selectedCustomerId);
+    setDueDate(dueDateFor(invoiceDate, cust?.credit_days, paymentTerms) || '');
+  }, [dueAuto, invoiceDate, selectedCustomerId, customers, paymentTerms]);
 
   // ---- LR line helpers ----
   const updateLrLine = (key: string, patch: Partial<LrLine>) => {
@@ -936,7 +941,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
           {/* ============================================================ Bill details */}
           <FormSection title="Bill details" first>
-            <div className="grid grid-cols-1 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)] gap-3 sm:gap-4 items-start">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-3 sm:gap-4 items-start">
               <Field label="Bill type" hint={isEditMode
                 ? 'Fixed once created: the number belongs to that series.'
                 : isInternal
@@ -976,6 +981,18 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                   required
                   value={invoiceDate}
                   onChange={(e) => setInvoiceDate(e.target.value)}
+                />
+              </Field>
+              <Field label="Due date" htmlFor={`${formId}-due`}
+                hint={dueAuto
+                  ? (dueDate ? `From ${customers.find(c => c.id === selectedCustomerId)?.credit_days ? 'credit days' : `terms: ${paymentTerms}`}` : `Set it: terms "${paymentTerms}" give no date`)
+                  : 'Typed by hand'}>
+                <Input
+                  id={`${formId}-due`}
+                  type="date"
+                  value={dueDate}
+                  min={invoiceDate || undefined}
+                  onChange={(e) => { setDueDate(e.target.value); setDueAuto(e.target.value === ''); }}
                 />
               </Field>
             </div>

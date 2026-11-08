@@ -459,6 +459,31 @@ export function todayIST(): string {
   }).format(new Date());
 }
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/**
+ * When a bill is due. The customer's credit days win; otherwise the number of days in
+ * the payment terms ("Net 15 Days"); otherwise a weekday in the terms ("Every monday")
+ * means that weekday on or after the bill date. Returns null when none of these says.
+ */
+export function dueDateFor(invoiceDate: string, creditDays: any, terms?: string | null): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(invoiceDate || ''));
+  if (!m) return null;
+  const base = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const plus = (days: number) => new Date(base + days * 86_400_000).toISOString().slice(0, 10);
+
+  const credit = Math.floor(num(creditDays));
+  if (credit > 0) return plus(credit);
+
+  const text = String(terms || '').toLowerCase();
+  const days = /(\d+)\s*days?\b/.exec(text) || /\bnet\s*(\d+)/.exec(text);
+  if (days) return plus(Number(days[1]));
+
+  const weekday = WEEKDAYS.findIndex(d => text.includes(d));
+  if (weekday >= 0) return plus((weekday - new Date(base).getUTCDay() + 7) % 7);
+  return null;
+}
+
 export type InvoiceStatus = 'draft' | 'issued' | 'partially_paid' | 'paid' | 'overdue' | 'cancelled';
 
 export function displayStatus(
