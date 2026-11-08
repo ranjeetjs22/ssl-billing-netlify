@@ -5,8 +5,8 @@ import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice, ShipToLocation 
 import { formatINR } from '../utils/format.js';
 import { lookupGSTIN, lookupPincode, isValidGSTINFormat } from '../utils/gstLookup.js';
 import { compute, r2, splitInclusive, VENDOR_GST_RATE, dueDateFor } from '../utils/calc.js';
-import { resolveRate, placeFromName, priceOnChart, chartOda, num } from '../utils/rates.js';
-import type { SpecialRate, MatrixRow, PlaceLookup, SlabChart } from '../utils/rates.js';
+import { resolveRate, placeFromName, priceOnChart, chartOda, num, odaCharge, fuelHikePercent } from '../utils/rates.js';
+import type { SpecialRate, MatrixRow, PlaceLookup, SlabChart, RateSettings, OdaSlab } from '../utils/rates.js';
 import {
   Modal, Button, IconButton, Badge, Field, Input, Select, Textarea, Segmented, FormError, cx,
 } from './ui.js';
@@ -15,6 +15,9 @@ import {
 interface InvoiceRateCard extends PlaceLookup {
   matrix: MatrixRow[];
   specials: SpecialRate[];
+  /** The chart's charge settings (fuel surcharge %, docket charge...) and ODA slabs. */
+  settings: RateSettings;
+  oda: OdaSlab[];
   source: 'global' | 'customer' | 'chart';
   /** The special chart in use, when source is 'chart'. */
   chart?: SlabChart | null;
@@ -24,6 +27,43 @@ interface InvoiceRateCard extends PlaceLookup {
 
 /** The extra-charge row that carries a bill's ODA; its amount comes from the LR lines. */
 const ODA_CHARGE_LABEL = 'ODA Charges';
+
+/** What a charge's amount is worked out from: this bill and its rate chart. */
+interface ChargeBasis { freight: number; weight: number; lrs: number; settings: RateSettings; oda: OdaSlab[] }
+
+const setting = (b: ChargeBasis, key: string) => num(b.settings[key]?.value);
+const settingMin = (b: ChargeBasis, key: string) => num(b.settings[key]?.min_value);
+/** Rupees per kg of chargeable weight, but at least the chart's minimum. Zero rate = not charged. */
+const perKg = (b: ChargeBasis, key: string) => {
+  const v = b.weight * setting(b, key);
+  return v > 0 ? r2(Math.max(v, settingMin(b, key))) : 0;
+};
+
+/**
+ * Extra charges a surface freight bill commonly carries, as on Delhivery's part-truckload
+ * bills. With `calc`, the amount comes from the bill's rate chart and keeps following the
+ * bill until it is typed over; without it, the amount is typed.
+ */
+const CHARGE_PRESETS: { key: string; label: string; calc?: (b: ChargeBasis) => number; hint: (b: ChargeBasis) => string }[] = [
+  { key: 'fsc', label: 'Fuel surcharge', calc: b => r2((b.freight * setting(b, 'fsc')) / 100), hint: b => `${setting(b, 'fsc')}% of freight` },
+  { key: 'fuel_hike', label: 'Fuel hike (diesel price)', calc: b => r2((b.freight * fuelHikePercent(b.settings)) / 100), hint: b => `${fuelHikePercent(b.settings)}% of freight at the current diesel rate` },
+  { key: 'docket', label: 'Docket / LR charge', calc: b => r2(setting(b, 'processing') * b.lrs), hint: b => `₹${setting(b, 'processing')} per LR` },
+  { key: 'fm', label: 'Pickup charge', calc: b => perKg(b, 'fm_cost'), hint: b => `₹${setting(b, 'fm_cost')}/kg, min ₹${settingMin(b, 'fm_cost')}` },
+  { key: 'oda', label: 'ODA charges', calc: b => odaCharge(b.weight, b.oda), hint: () => 'Out of delivery area' },
+  { key: 'apt', label: 'Appointment delivery', calc: b => perKg(b, 'apt_handling'), hint: b => `₹${setting(b, 'apt_handling')}/kg, min ₹${settingMin(b, 'apt_handling')}` },
+  { key: 'green', label: 'Green tax', calc: b => perKg(b, 'green_tax'), hint: b => `Delhi deliveries · ₹${setting(b, 'green_tax')}/kg, min ₹${settingMin(b, 'green_tax')}` },
+  { key: 'to_pay', label: 'To-pay charge', calc: b => r2(setting(b, 'to_pay') * b.lrs), hint: b => `₹${setting(b, 'to_pay')} per LR` },
+  { key: 'cheque', label: 'Cheque handling', calc: b => setting(b, 'cheque_handling'), hint: b => `₹${setting(b, 'cheque_handling')} per cheque` },
+  { key: 'rov', label: 'Insurance / ROV', hint: b => `${setting(b, 'rov_owner')}% (owner risk) or ${setting(b, 'rov_carrier')}% (carrier risk) of goods value` },
+  { key: 'handling', label: 'Heavy package handling', hint: () => 'Single heavy package' },
+  { key: 'demurrage', label: 'Demurrage', hint: b => `After ${setting(b, 'demurrage_free_days')} free days` },
+  { key: 'loading', label: 'Loading / Unloading', hint: () => '' },
+  { key: 'detention', label: 'Detention', hint: () => 'Vehicle held at pickup or delivery' },
+  { key: 'other', label: 'Other charge', hint: () => '' },
+];
+
+/** A charge row in the form. `auto` names the preset whose amount it still follows. Never saved. */
+type ChargeRow = ChargeItem & { auto?: string };
 
 interface InvoiceModalProps {
   invoiceToEdit?: Invoice | null;
@@ -181,7 +221,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
   const totalWeight = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.weight) || 0), 0)), [lrLines]);
   const odaTotal = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.oda_amount) || 0), 0)), [lrLines]);
   const totalActualWeight = useMemo(() => r2(lrLines.reduce((acc, l) => acc + (Number(l.actual_weight) || 0), 0)), [lrLines]);
-  const [extraCharges, setExtraCharges] = useState<ChargeItem[]>(
+  const [extraCharges, setExtraCharges] = useState<ChargeRow[]>(
     invoiceToEdit?.extra_charges && invoiceToEdit.extra_charges.length > 0
       // The ODA row is rebuilt from the LR lines (see odaTotal)
       ? invoiceToEdit.extra_charges.filter(c => !(c.label === ODA_CHARGE_LABEL && invoiceToEdit.lr_items?.some(l => l?.oda)))
@@ -565,7 +605,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
 
   // The charges printed on the bill: what was typed, plus ODA from the LR lines
   const billCharges = useMemo<ChargeItem[]>(() => [
-    ...extraCharges.filter(c => c.amount > 0),
+    ...extraCharges.filter(c => c.amount > 0).map(c => ({ label: c.label, amount: c.amount })),
     ...(odaTotal > 0 ? [{ label: ODA_CHARGE_LABEL, amount: odaTotal }] : []),
   ], [extraCharges, odaTotal]);
 
@@ -588,18 +628,45 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       ? { ...c, [field]: field === 'amount_incl_gst' ? parseFloat(value) || 0 : value } : c));
   };
 
-  const addChargeItem = () => {
-    setExtraCharges([...extraCharges, { label: 'Additional Charge', amount: 0 }]);
+  // A special chart (e.g. Medical) allows no charge apart from ODA, which comes from the LR lines
+  const onlyOda = rateCard?.source === 'chart';
+  const billedLrs = Math.max(1, lrLines.filter(l => l.lr_no.trim() || l.amount > 0).length);
+  const chargeBasis = useMemo<ChargeBasis | null>(() => rateCard?.settings
+    ? { freight, weight: totalWeight, lrs: billedLrs, settings: rateCard.settings, oda: rateCard.oda || [] }
+    : null, [rateCard, freight, totalWeight, billedLrs]);
+
+  // Charges worked out from the chart follow freight, weight and LR count until typed over
+  useEffect(() => {
+    if (!chargeBasis) return;
+    setExtraCharges(prev => {
+      let changed = false;
+      const next = prev.map(c => {
+        const calc = c.auto ? CHARGE_PRESETS.find(p => p.key === c.auto)?.calc : undefined;
+        if (!calc) return c;
+        const amount = calc(chargeBasis);
+        if (amount === c.amount) return c;
+        changed = true;
+        return { ...c, amount };
+      });
+      return changed ? next : prev;
+    });
+  }, [chargeBasis]);
+
+  const addChargeItem = (key: string) => {
+    const preset = CHARGE_PRESETS.find(p => p.key === key);
+    if (!preset) return;
+    const amount = preset.calc && chargeBasis ? preset.calc(chargeBasis) : 0;
+    setExtraCharges(prev => [...prev, { label: preset.label, amount, auto: preset.calc && chargeBasis ? preset.key : undefined }]);
   };
 
+  // Typing over a worked-out charge keeps what was typed
   const updateChargeItem = (index: number, field: 'label' | 'amount', value: any) => {
-    const updated = [...extraCharges];
-    updated[index] = { ...updated[index], [field]: field === 'amount' ? parseFloat(value) || 0 : value };
-    setExtraCharges(updated);
+    setExtraCharges(prev => prev.map((c, i) => i !== index ? c
+      : { ...c, [field]: field === 'amount' ? parseFloat(value) || 0 : value, auto: undefined }));
   };
 
   const removeChargeItem = (index: number) => {
-    setExtraCharges(extraCharges.filter((_, i) => i !== index));
+    setExtraCharges(prev => prev.filter((_, i) => i !== index));
   };
 
   // Ship To Auto-Fetch
@@ -825,6 +892,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
       setError('Please enter freight for at least one LR line (Chargeable weight × Rate, or type the amount directly).');
       return;
     }
+    if (onlyOda && extraCharges.some(c => c.amount > 0)) {
+      setError(`The ${rateCard?.chart?.name || 'special'} chart allows no charges apart from ODA. Remove the other charges, or use the Global chart for this bill.`);
+      return;
+    }
     setSaving(true);
     setError(null);
 
@@ -986,7 +1057,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
               <Field label="Due date" htmlFor={`${formId}-due`}
                 hint={dueAuto
                   ? (dueDate ? `From ${customers.find(c => c.id === selectedCustomerId)?.credit_days ? 'credit days' : `terms: ${paymentTerms}`}` : `Set it: terms "${paymentTerms}" give no date`)
-                  : 'Typed by hand'}>
+                  : isEditMode && dueDate === (invoiceToEdit?.due_date || '') ? 'Saved with the bill' : 'Typed by hand'}>
                 <Input
                   id={`${formId}-due`}
                   type="date"
@@ -1361,22 +1432,35 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
             <div className="min-w-0">
               <FormSection title="Charges and tax" flush
                 hint="Printed on the bill"
-                actions={
-                  <Button type="button" variant="ghost" size="sm" icon={<Plus />} onClick={addChargeItem}>
-                    Add charge
-                  </Button>
-                }
+                actions={!onlyOda && (
+                  <Select aria-label="Add a charge" className="w-auto" value=""
+                    onChange={(e) => { addChargeItem(e.target.value); e.target.value = ''; }}>
+                    <option value="" disabled>+ Add charge</option>
+                    {CHARGE_PRESETS.map(p => (
+                      <option key={p.key} value={p.key}
+                        disabled={p.key !== 'other' && extraCharges.some(c => c.label === p.label)}>
+                        {p.label}{p.calc && chargeBasis ? ` (₹${formatINR(p.calc(chargeBasis))})` : ''}
+                      </option>
+                    ))}
+                  </Select>
+                )}
               >
                 <div className="space-y-2">
-                  {extraCharges.length === 0 && odaTotal <= 0 && <p className="text-xs text-ink-faint">No additional charges.</p>}
+                  {onlyOda && (
+                    <p className="text-xs text-ink-soft">
+                      The {rateCard?.chart?.name} chart has no charges apart from ODA. Tick ODA on an LR line to add it.
+                    </p>
+                  )}
+                  {!onlyOda && extraCharges.every(c => !c.label.trim() && !c.amount) && odaTotal <= 0 && <p className="text-xs text-ink-faint">No additional charges.</p>}
                   {odaTotal > 0 && (
                     <div className="flex items-center justify-between gap-2 h-9 px-3 rounded-control bg-surface-muted text-sm">
                       <span className="text-ink-soft">{ODA_CHARGE_LABEL} <span className="text-xs text-ink-faint">from LR lines</span></span>
                       <span className="tabular-nums text-ink">₹{formatINR(odaTotal)}</span>
                     </div>
                   )}
-                  {extraCharges.map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2">
+                  {extraCharges.map((item, idx) => (onlyOda && !item.amount) ? null : (
+                    <div key={idx}>
+                    <div className="flex items-center gap-2">
                       <Input type="text" value={item.label}
                         onChange={(e) => updateChargeItem(idx, 'label', e.target.value)}
                         className="flex-1 min-w-0" placeholder="Loading / detention / insurance"
@@ -1387,6 +1471,14 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({ invoiceToEdit, initi
                         className="hover:text-danger-ink">
                         <Trash2 />
                       </IconButton>
+                    </div>
+                    {(() => {
+                      if (onlyOda) return <p className="mt-0.5 text-xs text-danger-ink">Not allowed on the {rateCard?.chart?.name} chart. Remove it.</p>;
+                      const preset = CHARGE_PRESETS.find(p => p.label === item.label);
+                      const hint = preset && chargeBasis ? preset.hint(chargeBasis) : '';
+                      if (!hint && !item.auto) return null;
+                      return <p className="mt-0.5 text-xs text-ink-faint">{hint}{item.auto ? ' · updates with the bill' : ''}</p>;
+                    })()}
                     </div>
                   ))}
                 </div>
