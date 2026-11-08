@@ -8,7 +8,7 @@ import { formatINR } from '../utils/format.js';
 import { buildQuote, buildChartQuote } from '../utils/rates.js';
 import type { Place, Box, Quote, SpecialRate, MatrixRow, OdaSlab, RateSettings, SlabChart } from '../utils/rates.js';
 import { SpecialChartEditor } from './SpecialCharts.js';
-import type { ChartRow } from './SpecialCharts.js';
+import type { ChartRow, ChartTemplate } from './SpecialCharts.js';
 import { useAuth } from '../context/AuthContext.js';
 import {
   Button, IconButton, Card, Field, Input, Select, Badge, EmptyState, ErrorState,
@@ -906,6 +906,8 @@ const RateChartsTab: React.FC<{
   const [confirm, setConfirm] = useState<'reset' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What a new chart starts from: a copy of the chart that was on screen
+  const [template, setTemplate] = useState<ChartTemplate | null>(null);
 
   const [kind, targetId] = target.includes(':') ? target.split(':') as [string, string] : [target, ''];
   const usesRateGrid = kind === 'global' || kind === 'personal';
@@ -963,6 +965,35 @@ const RateChartsTab: React.FC<{
     }
   };
 
+  /** A copy of what is on screen, as a new shared chart: one slab holding its zone grid. */
+  const startNewChart = () => {
+    const codes = [...zones].sort((a, b) => a.sort_order - b.sort_order).map(z => z.code);
+    if (chart) {
+      const { id: _id, customers: _c, ...rest } = chart;
+      setTemplate({ ...rest, name: `${chart.name} copy` });
+    } else if (editCard) {
+      const rates: Record<string, Record<string, number>> = {};
+      for (const m of editCard.matrix) {
+        if (Number(m.rate_per_kg) > 0) (rates[m.origin_zone] ||= {})[m.dest_zone] = Number(m.rate_per_kg);
+      }
+      const minLr = Number(editCard.settings.min_lr_charge?.value) || 0;
+      const min_charges: Record<string, Record<string, number>> = {};
+      if (minLr > 0) for (const f of codes) min_charges[f] = Object.fromEntries(codes.map(t => [t, minLr]));
+      const from = kind === 'personal' ? `${nameOf(targetId)} personal copy` : 'Global chart';
+      setTemplate({
+        name: `Copy of ${from}`,
+        min_weight: Number(editCard.settings.min_chg_wt?.value) || 0,
+        slabs: [{ from_kg: 0, rates, min_charges }],
+        oda_per_kg: Number(editCard.oda[0]?.per_kg) || 0,
+        oda_min: Number(editCard.oda[0]?.min_amount) || 0,
+        notes: `Started as a copy of ${from}. City and state rates and charges are not copied.`,
+      });
+    } else {
+      setTemplate({ name: '', min_weight: 0, slabs: [{ from_kg: 0, rates: {} }], oda_per_kg: 0, oda_min: 0 });
+    }
+    setTarget('new');
+  };
+
   const usedBy = kind === 'global'
     ? 'The default for every client who is not given another chart.'
     : kind === 'personal'
@@ -971,7 +1002,7 @@ const RateChartsTab: React.FC<{
         ? (chart?.customers.length
           ? `Used by ${chart.customers.map(c => c.name).join(', ')}. Edits apply to their next bills; saved bills keep their amounts.`
           : 'No clients on this chart yet.')
-        : 'Give the chart a name and its rates, then assign it to clients.';
+        : `A new chart, started as a copy of ${template?.name?.replace(/^Copy of |copy$/g, '').trim() || 'nothing'}. Change what you need, then create it and assign clients to it.`;
 
   return (
     <div className="space-y-3 sm:space-y-4">
@@ -982,7 +1013,7 @@ const RateChartsTab: React.FC<{
             <option value="global">Global chart (default)</option>
             {charts.map(c => <option key={c.id} value={`chart:${c.id}`}>{c.name}</option>)}
             {personals.map(p => <option key={p.customer_id} value={`personal:${p.customer_id}`}>Personal copy: {nameOf(p.customer_id)}</option>)}
-            {target === 'new' && <option value="new">New chart</option>}
+            {target === 'new' && <option value="new">New chart (not saved yet)</option>}
           </Select>
           {canEdit && kind === 'personal' && !confirm && (
             <span className="inline-flex items-center gap-1">
@@ -1002,7 +1033,11 @@ const RateChartsTab: React.FC<{
             </span>
           )}
           {canEdit && (
-            <Button variant="secondary" size="sm" icon={<Plus />} className="sm:ml-auto" onClick={() => setTarget('new')}>New chart</Button>
+            <Button variant="secondary" size="sm" icon={<Plus />} className="sm:ml-auto" onClick={startNewChart}
+              disabled={kind === 'new' || (usesRateGrid && !editCard)}
+              title="Start a new chart as a copy of the one shown">
+              New chart from this
+            </Button>
           )}
         </div>
         <p className="mt-2 text-xs text-ink-faint">{usedBy}</p>
@@ -1035,6 +1070,7 @@ const RateChartsTab: React.FC<{
         <SpecialChartEditor
           key={target}
           chart={chart || null}
+          template={kind === 'new' ? template || undefined : undefined}
           zones={[...zones].sort((a, b) => a.sort_order - b.sort_order)}
           canEdit={canEdit}
           onSaved={async (id, msg) => { await loadList(); setTarget(`chart:${id}`); onChanged(); onSaved(msg); }}

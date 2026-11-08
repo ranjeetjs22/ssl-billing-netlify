@@ -79,13 +79,21 @@ function cleanChart(body: any): { error: string } | { fields: Record<string, any
   const oda_per_kg = engine.num(body?.oda_per_kg);
   const oda_min = engine.num(body?.oda_min);
   if (min_weight < 0 || oda_per_kg < 0 || oda_min < 0) return { error: 'Weights and ODA amounts cannot be negative.' };
+  const origin_zones: string[] = Array.isArray(body?.origin_zones) && body.origin_zones.length ? body.origin_zones.map(String) : ['W1'];
 
   if (!Array.isArray(body?.slabs) || body.slabs.length === 0) return { error: 'A chart needs at least one weight slab.' };
-  const keepPositive = (m: any) => {
-    const out: Record<string, number> = {};
-    for (const [zone, v] of Object.entries(m || {})) {
-      const n = engine.num(v);
-      if (n > 0) out[zone] = n;
+  // rates[from][to]; a value under a zone code alone is the old destination-only form
+  const keepPositive = (m: any): engine.ZoneGrid => {
+    const out: engine.ZoneGrid = {};
+    for (const [from, row] of Object.entries(m || {})) {
+      if (row && typeof row === 'object') {
+        for (const [to, v] of Object.entries(row as Record<string, unknown>)) {
+          const n = engine.num(v);
+          if (n > 0) (out[from] ||= {})[to] = n;
+        }
+      } else if (engine.num(row) > 0) {
+        for (const o of origin_zones) (out[o] ||= {})[from] = engine.num(row);
+      }
     }
     return out;
   };
@@ -97,8 +105,7 @@ function cleanChart(body: any): { error: string } | { fields: Record<string, any
   }
   if (!slabs.some((s: any) => Object.keys(s.rates).length > 0)) return { error: 'Enter at least one rate.' };
 
-  const origin_zones = Array.isArray(body?.origin_zones) ? body.origin_zones.map(String) : [];
-  return { fields: { name, origin_zones, min_weight, slabs, oda_per_kg, oda_min, notes: String(body?.notes || '').trim() } };
+  return { fields: { name, origin_zones: [], min_weight, slabs, oda_per_kg, oda_min, notes: String(body?.notes || '').trim() } };
 }
 
 async function auditChart(req: Request, action: string, entityId: string, newValue: any) {
@@ -113,10 +120,11 @@ async function auditChart(req: Request, action: string, entityId: string, newVal
 /** Every special chart, with the customers on it. */
 rateRouter.get('/rates/charts', requireRates, async (_req: Request, res: Response) => {
   try {
-    const [charts, customers] = await Promise.all([listCharts(), db.select('customers', {})]);
+    const [charts, customers, d] = await Promise.all([listCharts(), db.select('customers', {}), loadRateCard()]);
+    const codes = d.zones.map((z: any) => String(z.code));
     res.json({
       items: charts.map((c: any) => ({
-        ...c,
+        ...engine.normaliseChart(c, codes),
         customers: customers.filter((x: any) => x.rate_chart_id === c.id).map((x: any) => ({ id: x.id, name: x.name })),
       })),
     });
@@ -331,7 +339,7 @@ rateRouter.get('/rates/card', requireRates, async (req: Request, res: Response) 
         max_value: e.settings[r.key]?.max_value ?? null,
       })),
       oda: e.d.oda,
-      chart: e.chart,
+      chart: e.chart ? engine.normaliseChart(e.chart, e.d.zones.map((z: any) => String(z.code))) : null,
       assigned_chart: e.assigned ? { id: (e.assigned as any).id, name: e.assigned.name } : null,
       source: e.source,
       customer_id: customerId || null,

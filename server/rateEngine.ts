@@ -420,17 +420,23 @@ export function buildQuote(
  * and runs up to the next slab. The whole consignment is charged at its slab's rate for
  * the destination zone, never less than that slab's minimum charge for the zone.
  */
+/** Rs per kg (or minimum per LR) by pickup zone, then delivery zone: rates[from][to]. */
+export type ZoneGrid = Record<string, Record<string, number | string>>;
+
 export interface ChartSlab {
   from_kg: number | string;
-  rates: Record<string, number | string>;
-  min_charges?: Record<string, number | string>;
+  rates: ZoneGrid;
+  min_charges?: ZoneGrid;
 }
 
 export interface SlabChart {
   id?: string;
   name: string;
-  /** Zones it can be booked from; empty = any. */
-  origin_zones: string[];
+  /**
+   * Charts saved before the pickup-zone grid kept one rate per delivery zone and the
+   * zones it could be booked from here. Read through slabValue(); empty on new saves.
+   */
+  origin_zones?: string[];
   /** Minimum chargeable weight per LR, kg. */
   min_weight: number | string;
   slabs: ChartSlab[];
@@ -455,6 +461,35 @@ export interface ChartPrice {
 
 const sortedSlabs = (chart: SlabChart) => [...(chart.slabs || [])].sort((a, b) => num(a.from_kg) - num(b.from_kg));
 
+/** A slab's rate (or minimum) from one zone to another, reading old destination-only charts too. */
+export function slabValue(chart: SlabChart, slab: ChartSlab, key: 'rates' | 'min_charges', from: string, to: string): number {
+  const grid: any = slab[key] || {};
+  const row = grid[from];
+  if (row && typeof row === 'object') return num(row[to]);
+  const flat = grid[to];
+  if (flat === undefined || flat === null || typeof flat === 'object') return 0;
+  const origins = chart.origin_zones || [];
+  return origins.length === 0 || origins.includes(from) ? num(flat) : 0;
+}
+
+/** The same chart with every slab in rates[from][to] form, for editing. */
+export function normaliseChart<T extends SlabChart>(chart: T, zoneCodes: string[]): T {
+  const slabs = (chart.slabs || []).map(slab => {
+    const grid = (key: 'rates' | 'min_charges'): ZoneGrid => {
+      const out: ZoneGrid = {};
+      for (const from of zoneCodes) {
+        for (const to of zoneCodes) {
+          const v = slabValue(chart, slab, key, from, to);
+          if (v > 0) (out[from] ||= {})[to] = v;
+        }
+      }
+      return out;
+    };
+    return { ...slab, rates: grid('rates'), min_charges: grid('min_charges') };
+  });
+  return { ...chart, origin_zones: [], slabs };
+}
+
 /** The billed weight on a chart: the given weight, but at least the chart's minimum. */
 export function chartChargeableWeight(chart: SlabChart, weight: number): number {
   return weight > 0 ? r2(Math.max(weight, num(chart.min_weight))) : 0;
@@ -466,11 +501,6 @@ export function priceOnChart(chart: SlabChart, originZone: string, destZone: str
     available: false, reason, chargeable_weight: cw, rate_per_kg: 0, min_charge: 0, min_applied: false, freight: 0, slab_label: '',
   });
 
-  const origins = chart.origin_zones || [];
-  if (origins.length > 0 && !origins.includes(originZone)) {
-    return none(`${chart.name} has no rates from ${originZone}`);
-  }
-
   const slabs = sortedSlabs(chart);
   if (slabs.length === 0) return none(`${chart.name} has no rates`);
   let idx = 0;
@@ -478,18 +508,18 @@ export function priceOnChart(chart: SlabChart, originZone: string, destZone: str
   const slab = slabs[idx];
   const next = slabs[idx + 1];
 
-  const rate = num(slab.rates?.[destZone]);
-  if (rate <= 0) return none(`${chart.name} has no rate to ${destZone}`);
+  const rate = slabValue(chart, slab, 'rates', originZone, destZone);
+  if (rate <= 0) return none(`${chart.name} has no rate ${originZone} → ${destZone}`);
 
-  const min = num(slab.min_charges?.[destZone]);
+  const min = slabValue(chart, slab, 'min_charges', originZone, destZone);
   const raw = r2(cw * rate);
   const freight = cw > 0 ? r2(Math.max(raw, min)) : 0;
 
   let cheaper_at: ChartPrice['cheaper_at'];
   if (next && cw > 0) {
     const nextWeight = num(next.from_kg);
-    const nextRate = num(next.rates?.[destZone]);
-    const nextFreight = r2(Math.max(nextWeight * nextRate, num(next.min_charges?.[destZone])));
+    const nextRate = slabValue(chart, next, 'rates', originZone, destZone);
+    const nextFreight = r2(Math.max(nextWeight * nextRate, slabValue(chart, next, 'min_charges', originZone, destZone)));
     if (nextRate > 0 && nextFreight < freight) cheaper_at = { weight: nextWeight, freight: nextFreight };
   }
 

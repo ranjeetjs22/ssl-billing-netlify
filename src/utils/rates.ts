@@ -10,6 +10,7 @@ export {
   buildChartQuote,
   priceOnChart,
   chartOda,
+  normaliseChart,
   resolveRate,
   computeWeight,
   fuelHikePercent,
@@ -34,6 +35,7 @@ export type {
   RateSettings,
   SlabChart,
   ChartSlab,
+  ZoneGrid,
   ChartPrice,
 } from '../../server/rateEngine.js';
 
