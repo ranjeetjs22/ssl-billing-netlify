@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   Plus, Search, Download, FileText, Printer, CreditCard, Trash2,
   Edit3, ChevronLeft, ChevronRight,
-} from 'lucide-react';
+} from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Invoice, CompanySettings, BankAccount } from '../types.js';
 import { formatINR } from '../utils/format.js';

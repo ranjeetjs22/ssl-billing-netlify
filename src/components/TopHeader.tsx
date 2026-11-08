@@ -1,10 +1,10 @@
 import React from 'react';
-import { Plus, Wallet, UserPlus, RefreshCw } from 'lucide-react';
+import { Plus, Wallet, UserPlus, RefreshCw } from './icons.js';
 import { useAuth } from '../context/AuthContext.js';
 import { CompanySettings } from '../types.js';
 import { hardRefresh } from '../services/api.js';
 import { cx, IconButton, Button } from './ui.js';
-import { BrandMark } from './Sidebar.js';
+import { BrandMark } from './SslLogo.js';
 
 interface TopHeaderProps {
   activeTab: string;
@@ -14,8 +14,6 @@ interface TopHeaderProps {
   onNewCustomer: () => void;
   companySettings?: CompanySettings;
 }
-
-const STROKE = 1.75;
 
 const TAB_TITLES: Record<string, { title: string; hint: string }> = {
   dashboard: { title: 'Overview', hint: 'Sales, collections and dues at a glance' },
@@ -53,7 +51,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
     <header className="sticky top-0 z-30 pt-safe bg-canvas border-b border-line">
       <div className="h-12 px-3 sm:px-6 flex items-center justify-between gap-3 max-w-[1440px] mx-auto">
         <div className="flex items-center gap-2.5 min-w-0">
-          <BrandMark className="w-6 h-6 text-xs lg:hidden" />
+          <BrandMark className="w-6 h-6 lg:hidden" decorative />
           <div className="min-w-0 flex items-baseline gap-3">
             <h1 className="text-base font-semibold text-ink leading-tight truncate">{meta.title}</h1>
             <p className="hidden md:block text-xs text-ink-faint truncate">{meta.hint}</p>
@@ -64,12 +62,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           {/* IconButton sets its own display, so responsive hiding goes on a wrapper */}
           <div className="hidden md:flex items-center gap-1">
             {hasModule('customers') && (
-              <Button variant="ghost" size="sm" icon={<UserPlus strokeWidth={STROKE} />} onClick={onNewCustomer}>
+              <Button variant="ghost" size="sm" icon={<UserPlus />} onClick={onNewCustomer}>
                 Customer
               </Button>
             )}
             {hasModule('payments') && (
-              <Button variant="ghost" size="sm" icon={<Wallet strokeWidth={STROKE} />} onClick={onReceivePayment}>
+              <Button variant="ghost" size="sm" icon={<Wallet />} onClick={onReceivePayment}>
                 Receive payment
               </Button>
             )}
@@ -77,12 +75,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           </div>
 
           <IconButton label="Reload latest data" onClick={() => { setRefreshing(true); void hardRefresh(); }} disabled={refreshing}>
-            <RefreshCw className={cx(refreshing && 'animate-spin')} strokeWidth={STROKE} />
+            <RefreshCw className={cx(refreshing && 'animate-spin')} />
           </IconButton>
 
           {/* The rail carries this on desktop */}
           {hasModule('invoices') && (
-            <Button variant="primary" size="sm" icon={<Plus strokeWidth={2} />} onClick={onNewInvoice} className="lg:hidden ml-1">
+            <Button variant="primary" size="sm" icon={<Plus />} onClick={onNewInvoice} className="lg:hidden ml-1">
               New invoice
             </Button>
           )}

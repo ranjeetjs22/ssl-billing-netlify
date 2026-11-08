@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { CheckCircle2, Eye, EyeOff } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff } from './icons.js';
 import { useAuth } from '../context/AuthContext.js';
 import { apiRequest } from '../services/api.js';
 import { CompanySettings } from '../types.js';
-import { BrandMark } from './Sidebar.js';
+import { BrandLogo } from './SslLogo.js';
 import { Button, Card, Field, Input, FormError, Modal, IconButton } from './ui.js';
 
 export const LoginView: React.FC = () => {
@@ -79,18 +79,11 @@ export const LoginView: React.FC = () => {
     }
   };
 
-  const brandName = companySettings?.name || 'SHREE SANWARIYA LOGISTICS';
 
   return (
     <div className="min-h-dvh flex flex-col px-4 py-8 sm:py-12">
       <div className="flex-1 flex flex-col justify-center mx-auto w-full max-w-[360px]">
-        <div className="flex items-center gap-2.5 mb-6">
-          <BrandMark className="w-8 h-8 text-base" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold text-ink leading-tight">SSL Billing</div>
-            <div className="text-xs text-ink-faint leading-tight truncate">{brandName}</div>
-          </div>
-        </div>
+        <BrandLogo className="w-56 mx-auto mb-6" />
 
         <Card className="p-4 sm:p-5">
           <h1 className="text-base font-semibold text-ink">Sign in</h1>

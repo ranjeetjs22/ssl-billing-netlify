@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Wallet, FileText, Plus, Building2, ArrowRight, CalendarRange,
-} from 'lucide-react';
+} from './icons.js';
 import {
   ComposedChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';

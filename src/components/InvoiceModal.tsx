@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Trash2, Save, UserPlus, Check, Loader2 } from 'lucide-react';
+import { Plus, Trash2, Save, UserPlus, Check, Loader2 } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Customer, ChargeItem, CostItem, InvoiceTotals, Invoice, ShipToLocation } from '../types.js';
 import { formatINR } from '../utils/format.js';

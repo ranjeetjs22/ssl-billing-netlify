@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { CreditCard, Plus, Search, Printer, ChevronLeft, ChevronRight } from 'lucide-react';
+import { CreditCard, Plus, Search, Printer, ChevronLeft, ChevronRight } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Payment, CompanySettings } from '../types.js';
 import { formatINR } from '../utils/format.js';

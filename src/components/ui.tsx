@@ -8,7 +8,7 @@
  *  - motion is 150 to 220ms ease-out and respects prefers-reduced-motion
  */
 import React, { useEffect, useRef, useCallback, useState } from 'react';
-import { X, Loader2, Inbox, AlertCircle, Check, Info, AlertTriangle, ArrowUpRight, ArrowDownRight } from 'lucide-react';
+import { X, Loader2, Inbox, AlertCircle, Check, Info, AlertTriangle, ArrowUpRight, ArrowDownRight } from './icons.js';
 import { useBackLayer } from '../utils/backNav.js';
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ');

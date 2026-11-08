@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Users, Plus, Search, Pencil } from 'lucide-react';
+import { Users, Plus, Search, Pencil } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Customer, CompanySettings } from '../types.js';
 import { formatINR } from '../utils/format.js';

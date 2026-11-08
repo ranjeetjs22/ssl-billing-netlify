@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Receipt } from 'lucide-react';
+import { Plus, Pencil, Trash2, Receipt } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
 import {

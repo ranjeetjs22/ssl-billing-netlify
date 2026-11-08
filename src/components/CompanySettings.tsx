@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Save, Plus, Trash2, Download, Upload, RotateCcw } from 'lucide-react';
+import { Save, Plus, Trash2, Download, Upload, RotateCcw } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { CompanySettings, BankAccount } from '../types.js';
 import { SslLogo } from './SslLogo.js';
@@ -217,7 +217,7 @@ export const CompanySettingsView: React.FC<CompanySettingsProps> = ({ onRefreshS
               <SslLogo className="max-h-12 w-auto max-w-full" customLogoUrl={settings.logo_url} />
             </div>
             <div className="min-w-0">
-              <div className="text-sm text-ink">{settings.logo_url ? 'Custom logo' : 'Default SSL logo'}</div>
+              <div className="text-sm text-ink">{settings.logo_url ? 'Custom logo' : 'Built-in logo'}</div>
               <div className="text-xs text-ink-faint">PNG, JPG, SVG or WebP, up to 10 MB.</div>
             </div>
           </div>
@@ -249,12 +249,12 @@ export const CompanySettingsView: React.FC<CompanySettingsProps> = ({ onRefreshS
             )}
 
             <a
-              href="/logo.svg"
-              download="SHREE_SANWARIYA_LOGISTICS_LOGO.svg"
+              href="/brand/ssl-logo.png"
+              download="SHREE_SANWARIYA_LOGISTICS_LOGO.png"
               className={cx(btnLike, 'text-ink-soft border border-transparent hover:text-ink hover:bg-surface-sunken')}
             >
               <Download aria-hidden="true" />
-              Download SVG
+              Download logo
             </a>
           </div>
         </div>

@@ -8,7 +8,7 @@ import {
   ArrowUpRight,
   Trash2,
   Pencil,
-} from 'lucide-react';
+} from './icons.js';
 import { Customer, Invoice, Payment, CompanySettings, BankAccount, CustomerStatementResponse, CustomerLedgerEntry } from '../types.js';
 import { formatINR } from '../utils/format.js';
 import { printStatementPDF, printInvoicePDF } from '../utils/pdf.js';

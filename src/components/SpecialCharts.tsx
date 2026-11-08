@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Copy, Save } from 'lucide-react';
+import { Plus, Trash2, Copy, Save } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import type { SlabChart } from '../utils/rates.js';
 import { Button, IconButton, Card, Field, Input, Select, Badge, FormError, cx } from './ui.js';

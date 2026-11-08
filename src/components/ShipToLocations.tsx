@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { MapPin, Pencil, Plus, Trash2 } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { ShipToLocation } from '../types.js';
 import { lookupPincode } from '../utils/gstLookup.js';

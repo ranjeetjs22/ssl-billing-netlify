@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   MapPin, Truck, ChevronDown, ChevronUp, Plus, Trash2,
   Search, ArrowRight, Info, Save, Pencil, RotateCcw,
-} from 'lucide-react';
+} from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
 import { buildQuote, buildChartQuote } from '../utils/rates.js';

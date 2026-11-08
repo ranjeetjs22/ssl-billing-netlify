@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Download, Calendar, Columns3 } from 'lucide-react';
+import { Download, Calendar, Columns3 } from './icons.js';
 import { apiRequest, API_BASE, getToken } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
 import { useAuth } from '../context/AuthContext.js';

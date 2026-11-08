@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Printer, CreditCard, Trash2, Edit3 } from 'lucide-react';
+import { Printer, CreditCard, Trash2, Edit3 } from './icons.js';
 import { Invoice, CompanySettings, BankAccount } from '../types.js';
 import { formatINR, numberToWords } from '../utils/format.js';
 import { r2 } from '../utils/calc.js';

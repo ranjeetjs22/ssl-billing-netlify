@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Trash2, XCircle } from 'lucide-react';
+import { Trash2, XCircle } from './icons.js';
 import { Invoice } from '../types.js';
 import { formatINR } from '../utils/format.js';
 import { apiRequest } from '../services/api.js';

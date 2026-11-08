@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Modal, Button, Spinner, EmptyState } from './ui.js';
 

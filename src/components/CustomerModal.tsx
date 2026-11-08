@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Loader2, AlertCircle, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Check, Loader2, AlertCircle, AlertTriangle, ShieldCheck } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { lookupGSTIN, lookupPincode, isValidGSTINFormat, GSTLookupResult } from '../utils/gstLookup.js';
 import { Customer } from '../types.js';

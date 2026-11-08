@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, UserPlus } from 'lucide-react';
+import { Trash2, UserPlus } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { User } from '../types.js';
 import { useAuth } from '../context/AuthContext.js';

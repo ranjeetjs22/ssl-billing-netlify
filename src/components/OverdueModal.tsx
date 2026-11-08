@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { MessageSquare, Copy, Check, CircleCheck } from 'lucide-react';
+import { MessageSquare, Copy, Check, CircleCheck } from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { formatINR } from '../utils/format.js';
 import { Modal, Button, Badge, Spinner, EmptyState } from './ui.js';

@@ -17,16 +17,19 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
-} from 'lucide-react';
+} from './icons.js';
 import { useAuth } from '../context/AuthContext.js';
 import { CompanySettings } from '../types.js';
 import { cx, IconButton, useTheme, ThemeChoice } from './ui.js';
+
+import type { IconWeight } from '@phosphor-icons/react';
+import { BrandLogo, BrandMark } from './SslLogo.js';
 
 export interface NavItem {
   key: string;
   label: string;
   shortLabel: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
   module: string;
   group: 'main' | 'manage';
   adminOnly?: boolean;
@@ -45,8 +48,6 @@ export const NAV_ITEMS: NavItem[] = [
   { key: 'users', label: 'Users', shortLabel: 'Users', icon: UserCog, module: 'users', group: 'manage', adminOnly: true },
 ];
 
-const STROKE = 1.75;
-
 function useModules() {
   const { user } = useAuth();
   return (mod: string) => {
@@ -55,14 +56,6 @@ function useModules() {
     return Boolean(user.modules?.includes(mod));
   };
 }
-
-/** Square brand mark used in the rail and on the sign-in screen. */
-export const BrandMark: React.FC<{ className?: string }> = ({ className }) => (
-  <span className={cx('inline-flex items-center justify-center rounded-[6px] bg-accent-strong text-on-accent font-semibold shrink-0 select-none', className)}
-    aria-hidden="true">
-    S
-  </span>
-);
 
 interface SidebarProps {
   activeTab: string;
@@ -80,7 +73,7 @@ interface SidebarProps {
 }
 
 const NavRow: React.FC<{
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+  icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
   label: string;
   active?: boolean;
   collapsed?: boolean;
@@ -104,7 +97,7 @@ const NavRow: React.FC<{
   >
     <Icon
       className={cx('w-4 h-4 shrink-0', !active && tone === 'warning' && 'text-warning')}
-      strokeWidth={STROKE}
+      weight={active ? 'fill' : 'regular'}
       aria-hidden="true"
     />
     {!collapsed && <span className="truncate">{label}</span>}
@@ -173,7 +166,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }, [isOpenMobile, setIsOpenMobile]);
 
   const tight = collapsed && !isOpenMobile;
-  const company = companySettings?.name || 'Shree Sanwariya Logistics';
 
   return (
     <>
@@ -195,17 +187,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className={cx('h-12 flex items-center shrink-0 border-b border-line', tight ? 'justify-center' : 'justify-between pl-3 pr-1.5')}>
           <button onClick={() => go('dashboard')}
             className="flex items-center gap-2.5 min-w-0 rounded-control cursor-pointer" aria-label="Go to overview">
-            <BrandMark className="w-7 h-7 text-sm" />
-            {!tight && (
-              <span className="min-w-0 text-left">
-                <span className="block text-sm font-semibold text-ink leading-tight truncate">SSL Billing</span>
-                <span className="block text-xs text-ink-faint leading-tight truncate">{company}</span>
-              </span>
-            )}
+            {tight
+              ? <BrandMark className="w-7 h-7" decorative />
+              : <BrandLogo className="w-28" decorative />}
           </button>
           {!tight && (
             <IconButton label="Close navigation" onClick={() => setIsOpenMobile(false)} className="lg:hidden">
-              <X strokeWidth={STROKE} />
+              <X />
             </IconButton>
           )}
         </div>
@@ -222,7 +210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 !tight && 'gap-1.5'
               )}
             >
-              <Plus className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
               {!tight && 'New invoice'}
             </button>
           </div>
@@ -273,7 +261,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
             )}
             <IconButton label="Sign out" onClick={logout} className="hover:text-danger-ink">
-              <LogOut strokeWidth={STROKE} />
+              <LogOut />
             </IconButton>
           </div>
           {onToggleCollapsed && (
@@ -281,7 +269,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               aria-label={tight ? 'Expand navigation' : 'Collapse navigation'}
               className={cx('hidden lg:flex items-center gap-2 w-full h-8 mt-1 rounded-control cursor-pointer text-xs',
                 'text-ink-faint hover:text-ink hover:bg-surface-sunken transition-colors', tight ? 'justify-center' : 'px-2.5')}>
-              {tight ? <PanelLeftOpen className="w-4 h-4" strokeWidth={STROKE} /> : <PanelLeftClose className="w-4 h-4" strokeWidth={STROKE} />}
+              {tight ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
               {!tight && 'Collapse'}
             </button>
           )}
@@ -305,7 +293,7 @@ export const MobileNav: React.FC<{
   const moreActive = !items.some(i => i.key === activeTab);
 
   const Tab: React.FC<{
-    icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
+    icon: React.ComponentType<{ className?: string; weight?: IconWeight }>;
     label: string; active?: boolean; onClick: () => void;
   }> = ({ icon: Icon, label, active, onClick }) => (
     <button
@@ -318,7 +306,7 @@ export const MobileNav: React.FC<{
       )}
     >
       {active && <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-b-full bg-accent" aria-hidden="true" />}
-      <Icon className="w-5 h-5" strokeWidth={active ? 2 : STROKE} aria-hidden="true" />
+      <Icon className="w-5 h-5" weight={active ? 'fill' : 'regular'} aria-hidden="true" />
       <span className={cx('text-[11px] leading-none', active && 'font-medium')}>{label}</span>
     </button>
   );

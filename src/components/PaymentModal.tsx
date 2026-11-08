@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Wallet, Search, Check, ChevronDown, Landmark, Hash,
-} from 'lucide-react';
+} from './icons.js';
 import { apiRequest } from '../services/api.js';
 import { Invoice, BankAccount } from '../types.js';
 import { formatINR } from '../utils/format.js';
@@ -270,7 +270,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
       subtitle={mode === 'multi'
         ? 'One receipt split across several invoices'
         : curInvoice ? `Against ${curInvoice.invoice_no}` : 'Credit against a pending invoice'}
-      icon={<Wallet className="w-[18px] h-[18px]" strokeWidth={1.8} />}
+      icon={<Wallet className="w-[18px] h-[18px]" />}
       size="lg"
       footer={
         <div className="flex items-center justify-between gap-3">
@@ -417,7 +417,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="relative mb-2">
             <Search
               className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none"
-              strokeWidth={1.8}
               aria-hidden="true"
             />
             <Input
@@ -458,7 +457,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                     'w-4 h-4 rounded-full border shrink-0 flex items-center justify-center',
                     active ? 'border-accent-strong bg-accent-strong text-on-accent' : 'border-line-strong'
                   )} aria-hidden="true">
-                    {active && <Check className="w-2.5 h-2.5" strokeWidth={3} />}
+                    {active && <Check className="w-2.5 h-2.5" weight="bold" />}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-mono text-[13px] text-ink truncate">{inv.invoice_no}</span>
@@ -578,8 +577,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               hint={needsReference ? 'Recommended so the receipt can be traced' : undefined}
             >
               <div className="relative">
-                <Hash className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none"
-                  strokeWidth={1.8} aria-hidden="true" />
+                <Hash className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none" aria-hidden="true" />
                 <Input
                   id="pay-ref"
                   value={reference}
@@ -603,7 +601,6 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           >
             <ChevronDown
               className={cx('w-4 h-4 transition-transform duration-[200ms]', showDetails && 'rotate-180')}
-              strokeWidth={1.8}
               aria-hidden="true"
             />
             Deposit account and remarks
@@ -613,8 +610,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 animate-fade-in">
               <Field label="Deposited to" htmlFor="pay-bank">
                 <div className="relative">
-                  <Landmark className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none z-10"
-                    strokeWidth={1.8} aria-hidden="true" />
+                  <Landmark className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-faint pointer-events-none z-10" aria-hidden="true" />
                   <Select
                     id="pay-bank"
                     value={bankAccountId}
