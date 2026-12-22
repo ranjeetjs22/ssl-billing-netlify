@@ -21,6 +21,7 @@ import { lookupRouter } from './routes/lookup.js';
 import { rateRouter } from './routes/rates.js';
 import { reportRouter } from './routes/reports.js';
 import { expenseRouter } from './routes/expenses.js';
+import { delhiveryRouter } from './routes/delhivery.js';
 
 dotenv.config();
 
@@ -415,6 +416,7 @@ app.use('/api', lookupRouter);
 app.use('/api', rateRouter);
 app.use('/api', reportRouter);
 app.use('/api', expenseRouter);
+app.use('/api', delhiveryRouter);
 
 // ---------------- API 404 Handler (Guarantees JSON response for unmatched API routes) ----------------
 app.all('/api/*', (req: Request, res: Response) => {

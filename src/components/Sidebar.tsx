@@ -17,6 +17,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Menu,
+  Truck,
 } from './icons.js';
 import { useAuth } from '../context/AuthContext.js';
 import { CompanySettings } from '../types.js';
@@ -42,6 +43,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: 'payments', label: 'Payments', shortLabel: 'Payments', icon: Wallet, module: 'payments', group: 'main' },
   { key: 'customers', label: 'Customers', shortLabel: 'Customers', icon: Building2, module: 'customers', group: 'main' },
   { key: 'rates', label: 'Rate calculator', shortLabel: 'Rates', icon: Calculator, module: 'invoices', group: 'manage' },
+  { key: 'delhivery', label: 'Delhivery B2B', shortLabel: 'Delhivery', icon: Truck, module: 'users', group: 'manage', adminOnly: true },
   { key: 'expenses', label: 'Expenses', shortLabel: 'Expenses', icon: Receipt, module: 'expenses', group: 'manage' },
   { key: 'reports', label: 'Reports', shortLabel: 'Reports', icon: ChartColumnIncreasing, module: 'invoices', group: 'manage' },
   { key: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings2, module: 'settings', group: 'manage' },

@@ -22,6 +22,7 @@ import { useBackLayer } from './utils/backNav.js';
 const Dashboard = React.lazy(() => import('./components/Dashboard.js').then(m => ({ default: m.Dashboard })));
 const RateCalculator = React.lazy(() => import('./components/RateCalculator.js').then(m => ({ default: m.RateCalculator })));
 const Reports = React.lazy(() => import('./components/Reports.js').then(m => ({ default: m.Reports })));
+const Delhivery = React.lazy(() => import('./components/Delhivery.js').then(m => ({ default: m.Delhivery })));
 const Expenses = React.lazy(() => import('./components/Expenses.js').then(m => ({ default: m.Expenses })));
 const ScreenLoader = () => (
   <div className="py-16 flex items-center justify-center" role="status" aria-live="polite">
@@ -36,7 +37,7 @@ function MainApp() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const t = new URLSearchParams(window.location.search).get('tab');
-      return t && ['dashboard', 'invoices', 'customers', 'payments', 'rates', 'expenses', 'reports', 'settings', 'users'].includes(t) ? t : 'dashboard';
+      return t && ['dashboard', 'invoices', 'customers', 'payments', 'rates', 'delhivery', 'expenses', 'reports', 'settings', 'users'].includes(t) ? t : 'dashboard';
     } catch { return 'dashboard'; }
   });
   const [sidebarOpenMobile, setSidebarOpenMobile] = useState(false);
@@ -240,6 +241,12 @@ function MainApp() {
           {activeTab === 'rates' && (
             <React.Suspense fallback={<ScreenLoader />}>
               <RateCalculator />
+            </React.Suspense>
+          )}
+
+          {activeTab === 'delhivery' && (
+            <React.Suspense fallback={<ScreenLoader />}>
+              <Delhivery />
             </React.Suspense>
           )}
 

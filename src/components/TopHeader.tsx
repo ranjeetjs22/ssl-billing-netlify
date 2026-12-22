@@ -21,6 +21,7 @@ const TAB_TITLES: Record<string, { title: string; hint: string }> = {
   customers: { title: 'Customers', hint: 'Parties, statements and balances' },
   payments: { title: 'Payments', hint: 'Receipts recorded against invoices' },
   rates: { title: 'Rate calculator', hint: 'Freight quotes and rate charts' },
+  delhivery: { title: 'Delhivery B2B', hint: 'Connected Delhivery accounts in one place' },
   expenses: { title: 'Expenses', hint: 'Rent, salaries and other overheads' },
   reports: { title: 'Reports', hint: 'Sales, GST, collections and dues' },
   settings: { title: 'Settings', hint: 'Company profile, GST and bank details' },
